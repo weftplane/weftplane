@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  commit-lint:
+    # Push only: PR checkouts are merge commits, which can never match.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint latest commit (subject + DCO)
+        run: |
+          fail=0
+          subject="$(git log -1 --pretty=%s)"
+          echo "Latest commit subject: ${subject}"
+          printf '%s' "${subject}" | grep -Eq '^(feat|fix|docs|chore|refactor|test|ci|build|perf|revert)(\(.+\))?(!)?: .+' || {
+            echo "::error::Commit subject does not follow Conventional Commits: '<type>(<scope>)?!: <subject>'"
+            fail=1
+          }
+          printf '%s' "$(git log -1 --pretty=%b)" | grep -q '^Signed-off-by: ' || {
+            echo "::error::Latest commit is missing a DCO sign-off (git commit -s)"
+            fail=1
+          }
+          exit $fail
+
+  dco:
+    # PR check path (plan §8 DCO): every non-merge commit in the PR must
+    # carry a Signed-off-by trailer, verified from git history. If this
+    # proves limiting, a DCO GitHub app is a hardening follow-up.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check DCO sign-offs
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          fail=0
+          for c in $(git log --no-merges --pretty=%H "origin/${BASE_REF}..HEAD"); do
+            git show -s --format=%b "$c" | grep -q '^Signed-off-by: ' || {
+              echo "::error::Commit ${c} is missing a DCO sign-off (git commit -s)"
+              fail=1
+            }
+          done
+          exit $fail
+
+  chart-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Lint umbrella chart
+        run: helm lint chart/weftplane

@@ -1,0 +1,93 @@
+# Weftplane T0 dev datastore — hermetic local manifests, no external chart
+# dependencies (kubectl apply). See deploy/local/up.sh.
+#
+# DEV ONLY: emptyDir storage (wiped on pod restart) and a visible dev-only
+# password. Persistent StatefulSets + real charts land post-GA
+# (docs/design-platform.md §11).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: weftplane
+  labels:
+    app.kubernetes.io/part-of: weftplane
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-dev
+  namespace: weftplane
+  labels:
+    app: postgres-dev
+    app.kubernetes.io/part-of: weftplane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-dev
+  template:
+    metadata:
+      labels:
+        app: postgres-dev
+        app.kubernetes.io/part-of: weftplane
+    spec:
+      # F-3: non-root (postgres uid 70 in the alpine image), no caps, default
+      # seccomp. /var/run/postgresql ships postgres-owned in-image and the
+      # data volume gets fsGroup 70, so no extra scratch mounts are needed.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:17-alpine@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # dev only, not a secret — replaced by the real chart + Secret
+            - name: POSTGRES_PASSWORD
+              value: dev-only-not-a-secret
+            # initdb must write to an empty dir; keep the data in a subdir
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: pg
+              containerPort: 5432
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        # dev only — real chart post-GA (persistent volume); emptyDir is
+        # wiped on pod restart
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-dev
+  namespace: weftplane
+  labels:
+    app: postgres-dev
+    app.kubernetes.io/part-of: weftplane
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres-dev
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+      protocol: TCP

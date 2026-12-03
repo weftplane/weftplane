@@ -1,0 +1,25 @@
+# Operator registry CA trust (hermetic seed for deploy/local, 2026-11-21).
+#
+# weftplane-operator chart >= 2e49a64 mounts registry.caSecret at /etc/wp-ca
+# and sets SSL_CERT_FILE so Go's DefaultTransport verifies private-registry
+# TLS (up.sh passes --set registry.caSecret=weftplane-operator-registry-ca).
+# This Secret is the dev CA — byte-identical to the
+# cert the live cluster's TLS'd weftplane-oci (secret weftplane-oci-tls) is
+# signed with, so operator trust is the same in both topologies. The T0 dev
+# registry manifest (registry-dev.yaml) is plain-http, so the mount is
+# inert there; it becomes load-bearing the moment weftplane-oci serves TLS
+# signed by this CA. Public key material only — the CA private key never
+# enters the repo and is kept 0600 off-repo.
+#
+# EXPIRES 2026-12-20 (30-day dev PKI). Refresh this file in
+# the same pass as the dev PKI re-gen and re-roll the TLS-fronted surfaces
+# (oci terminator, gate, core/gate mTLS) — baked-CA images trust the old
+# bundle until rebuilt.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: weftplane-operator-registry-ca
+  namespace: weftplane
+type: Opaque
+data:
+  ca.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJtakNDQVVDZ0F3SUJBZ0lVSW1RQ1FIMW5yVVFuaEpHdkYrN2dGT2dJVXdBd0NnWUlLb1pJemowRUF3SXcKTXpFWk1CY0dBMVVFQXd3UWQyVm1kSEJzWVc1bExXUmxkaTFqWVRFV01CUUdBMVVFQ2d3TmQyVm1kSEJzWVc1bApMV1JsZGpBZUZ3MHlOakV4TWpBd05UTXlNelphRncweU5qRXlNakF3TlRNeU16WmFNRE14R1RBWEJnTlZCQU1NCkVIZGxablJ3YkdGdVpTMWtaWFl0WTJFeEZqQVVCZ05WQkFvTURYZGxablJ3YkdGdVpTMWtaWFl3V1RBVEJnY3EKaGtqT1BRSUJCZ2dxaGtqT1BRTUJCd05DQUFURmtWclpzanZiOU5CWFZ3eGc0TldFOEhWSHhuem9SMFdrOUdFNgpvUjlEcFZYQU5NeWxRNUJWUVQ4ZDhsYXlObGFOeHRlSkYvQ1VJUFgxSDI3bUNrWWFvekl3TURBZEJnTlZIUTRFCkZnUVU3d3c5aTg0Rm5TaHY4dldkVHNkQVpuQWtSaFl3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFLQmdncWhrak8KUFFRREFnTklBREJGQWlFQTRpMnZiR3pleXFScEd1SkZJa1BTOXVqbGgwWndFZEkzeVhhWTFrd0RIMzRDSUNybwpMMUNRVjJlRTNWK1V2ZUxxYWNNYmR3VEh6NFhHMmdRNU5Qd0Q3VnJCCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K

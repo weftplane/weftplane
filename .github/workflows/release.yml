@@ -1,0 +1,46 @@
+name: release
+
+# Publish the umbrella Helm chart to GHCR (OCI) on version tags.
+#
+# Umbrella posture for v1.0.0 (lead ruling, 2026-11-26): the chart is
+# published AS A SKELETON with an honest NOTES.txt — per-component charts
+# are the supported install path for v1.0.0; umbrella composition lands
+# post-GA (plan §7 deviation amended by lead).
+# Phase 6 hardening (deliberately absent): cosign chart signing attaches
+# here per the platform supply-chain plan.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish-chart:
+    name: Publish Helm chart to GHCR (OCI)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Log in to GHCR
+        run: |
+          echo "${GH_TOKEN}" | helm registry login ghcr.io --username "$GH_USER" --password-stdin
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_USER: ${{ github.actor }}
+
+      - name: Package and push chart
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          helm lint chart/weftplane
+          helm package chart/weftplane --version "$ver" --app-version "$ver"
+          helm push "weftplane-${ver}.tgz" "oci://ghcr.io/weftplane"

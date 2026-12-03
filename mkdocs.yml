@@ -1,0 +1,8 @@
+site_name: Weftplane
+site_description: Kubernetes-native AI agent infrastructure — the control fabric for discovering, composing, deploying, governing, and operating agents.
+site_url: https://weftplane.github.io/weftplane/
+
+nav:
+  - Home: index.md
+  - Platform Design: design-platform.md
+  - Administration: https://github.com/weftplane/weftplane/blob/main/ADMINISTRATION.md

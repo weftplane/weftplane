@@ -1,0 +1,97 @@
+# Weftplane T0 dev datastore — hermetic local manifests, no external chart
+# dependencies (kubectl apply). See deploy/local/up.sh.
+#
+# DEV ONLY: emptyDir storage (wiped on pod restart) and a visible dev-only
+# password. Persistent StatefulSets + real charts land post-GA
+# (docs/design-platform.md §11).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clickhouse-dev
+  namespace: weftplane
+  labels:
+    app: clickhouse-dev
+    app.kubernetes.io/part-of: weftplane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: clickhouse-dev
+  template:
+    metadata:
+      labels:
+        app: clickhouse-dev
+        app.kubernetes.io/part-of: weftplane
+    spec:
+      # F-3: non-root (clickhouse uid 101); the image's log dir is group-101
+      # writable and the data volume gets fsGroup 101, so no scratch mounts.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24-alpine@sha256:82499fdb60e5bfaefb1e8f06f00a8857d61643fd6081c3f476ab6c7ff6d78766
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # dev only, not a secret — replaced by the real chart + Secret
+            - name: CLICKHOUSE_USER
+              value: weftplane
+            - name: CLICKHOUSE_PASSWORD
+              value: dev-only-not-a-secret
+            - name: CLICKHOUSE_DB
+              value: weftplane
+          ports:
+            - name: http
+              containerPort: 8123
+              protocol: TCP
+            - name: native
+              containerPort: 9000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              # 512Mi OOM-killed clickhouse at startup; 1Gi survived startup
+              # and a pod-delete check but OOM-killed the container after
+              # ~2h20m idle (background merges/mark cache) — 2Gi is the
+              # observed dev floor
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse
+      volumes:
+        # dev only — real chart post-GA (persistent volume); emptyDir is
+        # wiped on pod restart
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-dev
+  namespace: weftplane
+  labels:
+    app: clickhouse-dev
+    app.kubernetes.io/part-of: weftplane
+spec:
+  type: ClusterIP
+  selector:
+    app: clickhouse-dev
+  ports:
+    - name: http
+      port: 8123
+      targetPort: http
+      protocol: TCP
+    - name: native
+      port: 9000
+      targetPort: native
+      protocol: TCP

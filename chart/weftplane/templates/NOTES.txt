@@ -1,0 +1,5 @@
+Weftplane umbrella chart 0.0.1 — Phase 1 skeleton.
+
+This chart installs no resources yet: it has no dependencies and no templates.
+Component subcharts (core, registry, operator, gate, ...) are added in later
+phases — see docs/plan-platform.md for the phased roadmap.

@@ -1,0 +1,77 @@
+# Weftplane T0 dev OCI backend — hermetic local manifests, no external chart
+# dependencies (kubectl apply). See deploy/local/up.sh.
+#
+# T0 local OCI backend — no auth in dev. TLS + credentials land with the
+# real registry chart (weftplane-registry service, post-GA).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oci-registry-dev
+  namespace: weftplane
+  labels:
+    app: oci-registry-dev
+    app.kubernetes.io/part-of: weftplane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: oci-registry-dev
+  template:
+    metadata:
+      labels:
+        app: oci-registry-dev
+        app.kubernetes.io/part-of: weftplane
+    spec:
+      # F-3: non-root as nobody (65534) — the registry:2 image ships no
+      # registry user, and the data volume gets fsGroup 65534.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 5000
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/registry
+      volumes:
+        # dev only — real chart post-GA (persistent volume); emptyDir is
+        # wiped on pod restart
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: weftplane-oci
+  namespace: weftplane
+  labels:
+    app: oci-registry-dev
+    app.kubernetes.io/part-of: weftplane
+spec:
+  type: ClusterIP
+  selector:
+    app: oci-registry-dev
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http
+      protocol: TCP
