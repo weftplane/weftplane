@@ -19,12 +19,7 @@ concurrency:
 
 jobs:
   deploy:
-    # Best-effort until GitHub Pages is enabled on this repo (deployment is
-    # a no-op until then). Tracked in weftplane#1.
-    # TODO(remove): once Pages is enabled (Settings → Pages → Source: GitHub
-    # Actions), a real deploy failure must fail the run.
     runs-on: ubuntu-latest
-    continue-on-error: true
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
