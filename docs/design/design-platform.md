@@ -1,14 +1,6 @@
 # Weftplane — Platform Design (Umbrella)
 
-| Field | Value |
-|---|---|
-| Document | `design-platform.md` |
-| Status | Current — v1.0.0 |
-| Scope | Platform-wide architecture, cross-cutting decisions, component boundaries, interface contract index |
-| Children | `design-core.md`, `design-registry.md`, `design-operator.md`, `design-gate.md`, `design-fleet.md`, `design-gateway.md`, `design-lens.md`, `design-console.md`, `design-studio.md`, `design-cli.md` |
-| Decision log | §13 |
-
----
+> **Internal design record, retained for reference.** The maintained public overview is [Architecture](../architecture.md). This document is the normative cross-component design record — component boundaries, state-store ownership, the interface contract index (§9), and the decision log (§13) — kept for contributors.
 
 ## 1. Purpose
 
@@ -22,7 +14,7 @@ This document is the umbrella specification. It fixes the decisions that every c
 - the interface contract index (which document owns which contract),
 - deployment topologies and SLOs.
 
-Anything not fixed here is deferred to the child design docs, which must conform to this document or amend it explicitly via the decision log (§13).
+Anything not fixed here is deferred to the component design records (see §9 for their locations), which must conform to this document or amend it explicitly via the decision log (§13).
 
 ## 2. Goals and Non-Goals
 
@@ -145,32 +137,35 @@ Rules fixed platform-wide:
 |---|---|---|---|
 | Catalog metadata, search index, curation, registry audit | Postgres (`registry` schema) | Weftplane Registry | Core, Console, CLI |
 | Artifact blobs/manifests | Any OCI-compliant registry (GHCR, Harbor, ECR, internal) | Registry service (via OCI API) | CLI, Operator, Gate |
-| Desired state (agents, releases, policies, fleets) | Kubernetes CRDs, group `agents.weftplane.io` | Core API, CLI, GitOps repos | Operator, Gate, Console |
+| Desired state (agents, releases, policies, fleets, sandbox runs) | Kubernetes CRDs, group `agents.weftplane.io` | Core API, CLI, GitOps repos | Operator, Gate, Console |
 | Observed state & status/conditions | CRD `.status` subresources | Operator, Weft Agent, controllers | Console, CLI, Core |
 | Approvals, policy decisions, Gate audit | Postgres (`gate` schema) + append-only decision table | Gate | Console, CLI, auditors |
-| Traces, token usage, costs | ClickHouse | Lens ingest | Lens API, Console |
+| Traces, token usage, costs | Postgres (`lens` schema) | Lens ingest | Lens API, Console |
 | Identities, RBAC bindings, platform/orchestration audit | Postgres (`iam` + `events` schemas) + optional OIDC group mapping | Core | all services |
 
 **Principle S1:** each store has exactly one writer service. No component writes to another component's schema; cross-component access happens through the owning component's API or through CRDs.
 
 **Principle S2:** Kubernetes CRDs are the *desired-state* truth for anything that is reconciled. Postgres is truth for *catalog and governance metadata*. The two are linked by digests and names, never duplicated.
 
+Lens stores telemetry in Postgres; a columnar store (ClickHouse) is a design-direction item, not something a released chart configures.
+
 ### 5.3 Custom resources (summary)
 
-API group: **`agents.weftplane.io`**, initial storage version **`v1alpha1`**. Full schemas are specified in `design-operator.md`; roles summarized here:
+API group: **`agents.weftplane.io`**, initial storage version **`v1alpha1`**. Full schemas are specified in the [Operator design record](https://github.com/weftplane/weftplane-operator/blob/main/docs/design-operator.md); roles summarized here:
 
 | CR | Kind | Responsibility |
 |---|---|---|
 | `AgentDefinition` | `agentdefinitions` | Declares an agent: model profile, instructions, tool/MCP refs, skill/prompt refs. Namespaced. |
 | `AgentRelease` | `agentreleases` | Binds an artifact digest to an environment; drives reconciliation; carries status/conditions. |
-| `MCPArtifact` | `mpcartifacts` | Registers an MCP server (image ref, transport, capabilities). |
+| `MCPArtifact` | `mcpartifacts` | Registers an MCP server (image ref, transport, capabilities). |
 | `AgentSkill` | `agentskills` | Reusable skill attached to agents. |
 | `AgentPrompt` | `agentprompts` | Version-controlled prompt templates. |
 | `AgentPolicy` | `agentpolicies` | Governance constraints evaluated by Gate (publish, promotion, deploy, runtime). |
 | `AgentFleet` | `agentfleets` | Placement: cluster selectors, per-cluster overrides, rollout strategy. |
-| `AgentWorkflow` | `agentworkflows` | Multi-agent coordination (post-GA; specified but not implemented in v1.0.0). |
+| `AgentSandboxRun` | `sandboxruns` | A sandboxed agent run with grading (eval harness); lease-scoped. |
+| `AgentWorkflow` | `agentworkflows` | Multi-agent coordination (specified; the kind ships but the workflow engine is not implemented yet). |
 
-Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Ready`, `Verified`, `PolicyCompliant`, `Placed`; reason/required), and an `annotations.weftplane.io/digest` pin. Conditions are applicable per kind — the applicability matrix is specified in `design-operator.md` §4.11; `Placed` applies only to placement-aware kinds and `Verified`/`PolicyCompliant` only where verification/admission applies.
+Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Ready`, `Verified`, `PolicyCompliant`, `Placed`; reason/required), and an `annotations.weftplane.io/digest` pin. Conditions are applicable per kind — the applicability matrix is specified in the [Operator design record](https://github.com/weftplane/weftplane-operator/blob/main/docs/design-operator.md); `Placed` applies only to placement-aware kinds and `Verified`/`PolicyCompliant` only where verification/admission applies.
 
 ## 6. Architecture Overview
 
@@ -178,16 +173,16 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 
 | Component | Repo | Responsibility | Key interfaces owned |
 |---|---|---|---|
-| **Core** | `weftplane-core` | API server (REST), workspace/IAM, orchestration of the other services, control-stream hub for Weft Agents | REST OpenAPI, control-stream proto, IAM schema |
+| **Core** | `weftplane-core` | API server (REST), workspace/IAM, orchestration of the other services, **control-stream hub for Weft Agents (port 9443)** | REST OpenAPI, control-stream proto, IAM schema |
 | **Registry** | `weftplane-registry` | Artifact storage (OCI), search, curation, referral validation, verification status | Registry REST API, OCI artifact spec |
 | **Operator** | `weftplane-operator` | CRDs + controllers; runtime adapters (kagent first); renders runtime resources | CRD schemas, adapter interface |
-| **Gate** | `weftplane-gate` | Policy engine (CEL/OPA), approval workflows, admission webhooks, audit log | Policy API, webhook contract, audit schema |
-| **Fleet** | `weftplane-fleet` | Cluster registry, placement, rollout across clusters, Weft Agent lifecycle | Fleet API, agent registration proto |
+| **Gate** | `weftplane-gate` | Policy engine (CEL), approval workflows, admission webhooks, audit log | Policy API, webhook contract, audit schema |
+| **Fleet** | `weftplane-fleet` | Cluster registry, placement, rollout across clusters, Weft Agent lifecycle | Fleet API |
 | **Gateway** | `weftplane-gateway` | Model routing (provider keys, budgets, fallback), MCP gateway, A2A endpoint | Model routing API, MCP proxy contract, A2A |
 | **Lens** | `weftplane-lens` | OTel ingestion, trace/tool-call/token/cost store, query API | OTel semantic conventions for agents, Lens query API |
 | **Console** | `weftplane-console` | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
-| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Studio API (later) |
-| **CLI** | `weftplane-cli` | `wftctl` binary; full platform surface; CI-friendly | CLI contract (`design-cli.md`) |
+| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Private repository — not released |
+| **CLI** | `weftplane-cli` | `wftctl` binary; full platform surface; CI-friendly | CLI contract ([design-cli.md](https://github.com/weftplane/weftplane-cli/blob/main/docs/design-cli.md)) |
 | **Umbrella** | `weftplane` | Brand, docs site, umbrella Helm chart, community files, release orchestration | Install experience |
 
 ### 6.2 Request paths
@@ -195,7 +190,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 1. **Control path (humans/CI):** Console/CLI → Core REST API → Core dispatches to Registry/Gate/Fleet/Lens internal APIs → responses. Console never talks to Kubernetes directly.
 2. **Reconcile path:** CRD write (Core/GitOps/CLI) → Operator controllers → Gate admission hook → runtime adapter → runtime CRs (kagent) → Kubernetes workloads.
 3. **Data path (agents):** agent pod → Gateway (model routing, MCP proxying, A2A) → external providers/servers. Telemetry: agent → OTel collector → Lens.
-4. **Cluster path:** Weft Agent → outbound gRPC control stream → Core/Fleet (desired state down; status, health, lightweight metrics up).
+4. **Cluster path:** Weft Agent → outbound gRPC control stream → **Core (port 9443 — the C7 hub runs in Core)** (desired state down; status, health, lightweight metrics up).
 
 ### 6.3 Layering rules
 
@@ -207,12 +202,12 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 
 | Topology | Components | Use |
 |---|---|---|
-| **T0 — Local** | kind/k3d cluster, umbrella Helm chart with embedded Postgres/ClickHouse, local OCI registry | Development, demos, CI |
+| **T0 — Local** | kind/k3d cluster via the umbrella repo's `deploy/local` dev environment (`make local-up`): per-repo charts plus hermetic dev datastores (Postgres, ClickHouse, local OCI registry) — the umbrella chart itself installs nothing | Development, demos, CI |
 | **T1 — Single cluster** | All components in one cluster (`weftplane-system` ns); agents may run in the same cluster | Small teams, evaluation, single-cluster prod |
 | **T2 — Management + workload clusters** | T1 management plane; workload clusters run Operator + Weft Agent + kagent only | Standard enterprise topology |
-| **T3 — Split data plane** | T2 plus externalized Postgres/ClickHouse/OCI (managed services) | Enterprise at scale |
+| **T3 — Split data plane** | T2 plus externalized Postgres/OCI (managed services) | Enterprise at scale |
 
-Sizing baseline (T1): Core+services ≤ 4 vCPU / 8 GiB idle; Postgres 2 vCPU/8 GiB; ClickHouse 2 vCPU/8 GiB. Detailed capacity model in `design-lens.md` (§capacity) — telemetry is the dominant load.
+Sizing baseline (T1): Core+services ≤ 4 vCPU / 8 GiB idle; Postgres 2 vCPU/8 GiB. Telemetry is the dominant load at scale.
 
 ## 8. Cross-Cutting Design Decisions
 
@@ -242,13 +237,13 @@ Each decision is summarized here with rationale; the authoritative detail lives 
 - Group `agents.weftplane.io`, versions `v1alpha1` → `v1beta1` → `v1`. CRD schemas live in `weftplane-operator` (single source), packaged via the umbrella chart.
 - All CRs: namespaced, with `status` subresource, structural schemas, CEL validation rules for invariants, and printer columns (`Version`, `Phase`, `Age`).
 - Storage version migrations handled by a conversion webhook from `v1beta1` onward; `v1alpha1` has no webhook (alpha breakage allowed with release notes).
-- **Aggregation API decision:** Core does *not* use `k8s.io/apiserver` aggregated APIs in v1.0.0; it is a standalone REST service. Rationale: Registry/Gate data lives in Postgres, not etcd; an aggregated API would force that data into etcd or complicate auth. This may be revisited in a future release.
+- **Aggregation API decision:** Core does *not* use `k8s.io/apiserver` aggregated APIs at GA; it is a standalone REST service. Rationale: Registry/Gate data lives in Postgres, not etcd; an aggregated API would force that data into etcd or complicate auth. This may be revisited in a future release.
 
 ### D4 — Identity, authentication, authorization
 
 - **Humans:** OIDC (any provider — Dex bundled for T0/T1; Okta/Entra/Auth0 in enterprise). CLI uses OAuth 2.0 Device Authorization Grant (`wftctl login`); tokens cached in `~/.weftplane/` with OS keychain where available. Console uses Authorization Code + PKCE.
 - **Device-flow hardening and token storage**. Device-flow logins use verification codes valid ≤ 15 minutes, display an explicit anti-phishing notice ('Weftplane will never ask you to approve a login you did not start'), and bind the device code to the initiating session. Refresh tokens are stored only in the OS keychain; the plaintext-file fallback requires an explicit opt-in flag and warns on every use.
-- **Workloads (agents):** bound Kubernetes service-account tokens projected into pods; exchanged at Gateway for short-lived scoped tokens. Cross-cluster Weft Agent authenticates with a per-cluster bootstrap token and an auto-renewed client certificate (credential lifecycle in §D10; registration protocol in `design-fleet.md`).
+- **Workloads (agents):** bound Kubernetes service-account tokens projected into pods; exchanged at Gateway for short-lived scoped tokens. Cross-cluster Weft Agent authenticates with a per-cluster bootstrap token and an auto-renewed client certificate (credential lifecycle in §D10; registration protocol in the [Fleet design record](https://github.com/weftplane/weftplane-fleet/blob/main/docs/design-fleet.md)).
 - **Gateway-issued token invariants**. Gateway-issued scoped tokens are ≤ 15 minutes, signed ES256 by the Gateway with JWKS published internally (keys rotated via `kid`), bound to a single agent lease and audience, and invalid on lease removal.
 - **Authorization model:** platform RBAC in Postgres (`iam` schema): `User/Group/ServiceAccount → RoleBinding (role, scope=workspace|project|resource)`. Roles: `admin`, `publisher`, `deployer`, `approver`, `viewer`, `auditor` (read-only on audit log, Gate decisions, and verification reports; no publish/deploy/approve rights), plus custom roles. Kubernetes RBAC governs CRD access directly (Operator users); the two layers are bridged, not merged — Gate evaluates both for platform actions on CRDs (webhook).
 - **Deny-by-default RBAC bridge**. The bridge is deny-by-default: at Gate admission, Kubernetes-authenticated principals are mapped to platform identities via a Core-owned mapping table; unmapped principals are denied unless the policy set explicitly marks the action `anonymous-allowed` (intended only for standalone Operator installs — see the standalone-Operator trade-off in §13). Platform roles never grant Kubernetes RBAC and vice versa. Mapping changes are audited.
@@ -299,21 +294,21 @@ Each decision is summarized here with rationale; the authoritative detail lives 
 - Delivery guarantees: per-cluster desired-state versioning with ack; Weft Agent applies idempotently (server-side apply) and reports conditions; retries with backoff; no lost updates via resourceVersion tracking.
 - **Per-cluster control-stream authorization**. A Weft Agent authenticated as cluster X may receive desired state addressed only to cluster X and publish status only for cluster X; any other request is denied and audited. The agent's in-cluster ServiceAccount is restricted to the `wp-*` namespaces it manages and to the resource types it applies (no secret reads, no cluster-scoped writes), and rendered manifests are validated against the published CRD schemas before server-side apply. Desired-state messages carry a monotonically increasing per-cluster revision; the agent rejects revisions ≤ the last applied.
 - **Control-stream backpressure**. The control stream applies per-connection quotas and backpressure; Lens ingest enforces per-workspace/cluster telemetry quotas and drops-with-metric on excess rather than exhausting disk.
-- Not used in v1.0.0: OCM/Sveltos/Rancher integration (evaluated as alternatives in `design-fleet.md`).
+- Not used at GA: OCM/Sveltos/Rancher integration (evaluated as alternatives in the [Fleet design record](https://github.com/weftplane/weftplane-fleet/blob/main/docs/design-fleet.md)).
 
 ### D8 — Eventing and audit
 
 - Canonical event envelope: **CloudEvents 1.0** (JSON) with `type` namespace `io.weftplane.*` (e.g., `io.weftplane.artifact.published`, `io.weftplane.release.reconciled`, `io.weftplane.policy.decided`).
 - Internally: Postgres `events` table + in-process fan-out; **externally:** webhook subscriptions (user-configured, HMAC-signed); NATS is an optional deployment for high-volume consumers.
 - **Webhook egress validation**. Webhook subscription URLs must be HTTPS, validated against an egress allowlist; deliveries originate from an egress proxy that blocks private/link-local/metadata ranges. Activation requires an HMAC-signed challenge handshake; subscriptions are rate-limited per workspace and their changes are audited.
-- Audit events are a strict subset with extra integrity guarantees (hash-chained: each audit row includes `prev_hash`; nightly anchor job). Core and Gate maintain independently anchored, verifiable audit chains correlated by request ID. Deep spec in `design-gate.md`.
+- Audit events are a strict subset with extra integrity guarantees (hash-chained: each audit row includes `prev_hash`; nightly anchor job). Core and Gate maintain independently anchored, verifiable audit chains correlated by request ID. Deep spec in the [Gate design record](https://github.com/weftplane/weftplane-gate/blob/main/docs/design-gate.md).
 - **External audit anchoring and write protection**. The nightly anchor job publishes the chain head hash and length to an external append-only sink (RFC 3161 timestamp authority, write-once object storage, or a public transparency log). The audit DB role holds INSERT and SELECT only — no UPDATE or DELETE — and audit-write failure blocks the audited action (fail closed).
 - **Minimum audit event set**. The minimum audit event set is fixed here: Gate decisions (allow/deny/require-approval), approval grants/denials/expiries, IAM changes (users, groups, role bindings, service accounts, identity mappings), cluster registration/deletion/revocation, workspace and project lifecycle, AgentPolicy and quota changes, curation and verification status changes, and webhook subscription changes. Component docs may extend this set but not shrink it.
 
 ### D9 — Observability standards
 
 - All services: OpenTelemetry SDK (traces + metrics + logs), OTLP export; standard K8s/Go runtime metrics; `/healthz`/`/readyz` endpoints.
-- **Agent semantic conventions** (owned by `design-lens.md`): spans for `agent.run`, `llm.call` (model, provider, tokens in/out, cost), `tool.call` (mcp server, tool, duration, error), `agent.handoff`. Gateway injects these attributes even for non-instrumented agents (proxy-side metering) — this is the fallback path that guarantees cost data.
+- **Agent semantic conventions** (owned by the [Lens design record](https://github.com/weftplane/weftplane-lens/blob/main/docs/design.md)): spans for `agent.run`, `llm.call` (model, provider, tokens in/out, cost), `tool.call` (mcp server, tool, duration, error), `agent.handoff`. Gateway injects these attributes even for non-instrumented agents (proxy-side metering) — this is the fallback path that guarantees cost data.
 - User clusters: OTel Collector DaemonSet → Lens ingest (optional egress proxy mode for air-gapped).
 - **Telemetry redaction and retention**. Telemetry pipelines apply credential redaction before storage: Authorization headers are never recorded, and `llm.call`/`tool.call` span bodies are stored only under a workspace-level opt-in with per-workspace retention limits. Lens owns the redaction/retention spec; Gateway enforces it at emission.
 
@@ -335,11 +330,11 @@ Each decision is summarized here with rationale; the authoritative detail lives 
 
 | Extension | Mechanism | Stability |
 |---|---|---|
-| Runtime adapters | Go interface + plugin registration in Operator (compiled-in for v1.0.0; external CRD-based adapters considered post-GA) | `v1alpha1` interface, changes allowed |
+| Runtime adapters | Go interface + plugin registration in Operator (compiled-in at GA; external CRD-based adapters considered post-GA) | `v1alpha1` interface, changes allowed |
 | Policy rule types | CEL built-ins (versioned set) + Rego bundles | CEL rules versioned; Rego is user-owned |
-| Artifact types | Media-type registry (only 4 in v1.0.0; new types require spec PR) | Additive |
+| Artifact types | Media-type registry (only 4 at GA; new types require spec PR) | Additive |
 | Event consumers | Webhook subscriptions | Stable |
-| Console plugins | None in v1.0.0 (avoid premature UI plugin API) | — |
+| Console plugins | None at GA (avoid premature UI plugin API) | — |
 
 ### D13 — Compatibility and deprecation policy
 
@@ -353,7 +348,7 @@ Each decision is summarized here with rationale; the authoritative detail lives 
 
 - License: **Apache-2.0** everywhere. DCO sign-off required (`Signed-off-by`); no CLA (revisit if a foundation joins).
 - Every repo: README (badge, quickstart), CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, CODEOWNERS, `.github/` workflows (lint, test, build, release), and a `docs/` folder carrying its design documentation.
-- Release engineering: GoReleaser (CLI), helm push to GHCR (OCI charts), semver tags `vX.Y.Z` per repo; umbrella chart pins component versions; CLI/formulae (Homebrew, scoop) from release CI. Images: `ghcr.io/weftplane/<repo>` (repo name, e.g. `ghcr.io/weftplane/weftplane-core`); multi-arch (amd64/arm64); cosign-signed.
+- Release engineering: GoReleaser (CLI), helm push to GHCR (OCI charts), semver tags `vX.Y.Z` per repo; umbrella chart pins component versions; CLI/formulae (Homebrew, scoop) from release CI. Images: `ghcr.io/weftplane/<repo>` (repo name, e.g. `ghcr.io/weftplane/weftplane-core` — exception: the Console image is bare `ghcr.io/weftplane/console`); multi-arch (amd64/arm64). Chart packages are published under full repository names (`weftplane-console`, not `console`).
 
 ## 9. Interface Contract Index
 
@@ -361,19 +356,18 @@ The single registry of inter-component contracts. **Each contract has exactly on
 
 | # | Contract | Producer | Consumers | Defined in |
 |---|---|---|---|---|
-| C1 | Core REST API (workspaces, IAM, orchestration, proxy endpoints) | weftplane-core | Console, CLI, Studio | `design-core.md` |
-| C2 | Registry REST API (search, curation, publish orchestration) | weftplane-registry | Core, CLI, Console | `design-registry.md` |
-| C3 | OCI artifact specification (media types, bundle layout, referral schema) | weftplane-registry | CLI, Operator, Gate, community publishers | `design-registry.md` |
-| C4 | CRD schemas, `agents.weftplane.io/v1alpha1` | weftplane-operator | Core, CLI, Console, Gate, GitOps users | `design-operator.md` |
-| C5 | Policy rule DSL (CEL built-ins) + webhook admission contract + decision-id annotation and Gate-owned `PolicyCompliant`/`Verified` condition writes on CR status (written post-admission by Gate's controller — a validating webhook cannot mutate) + condition reason vocabulary (defined in `design-gate.md`) + publish-pending visibility at admission | weftplane-gate | Operator, Registry, Core | `design-gate.md` |
-| C6 | Approval workflow API + audit event schema | weftplane-gate | Core, Console, CLI | `design-gate.md` |
-| C7 | Weft Agent registration + control-stream protobuf | weftplane-fleet | weftplane-agent, Core | `design-fleet.md` |
-| C8 | Model routing API, MCP gateway contract, A2A endpoint | weftplane-gateway | agents (runtime), Studio | `design-gateway.md` |
-| C9 | Agent telemetry semantic conventions + Lens query API | weftplane-lens | Gateway, runtimes, Console (via Core proxy — Console never calls Lens directly, §6.2) | `design-lens.md` |
-| C10 | CLI command contract (`wftctl`) | weftplane-cli | users, CI | `design-cli.md` |
-| C11 | Event envelope (`io.weftplane.*` CloudEvents) + webhook subscription API | weftplane-core | all (this doc §D8 defines envelope) | envelope: here; subscriptions: `design-core.md` |
-| C12 | Umbrella Helm chart values contract | weftplane (umbrella) | installers | umbrella repo docs (`chart/weftplane/`) |
-| C13 | Studio REST API (composition, sandbox runs, eval sets — `design-studio.md` §7) | weftplane-studio | Studio UI, CI authors | `design-studio.md` §7 — proposed; Studio lands post-GA |
+| C1 | Core REST API (workspaces, IAM, orchestration, proxy endpoints) | weftplane-core | Console, CLI, Studio | [design-core.md](https://github.com/weftplane/weftplane-core/blob/main/docs/design-core.md) |
+| C2 | Registry REST API (search, curation, publish orchestration) | weftplane-registry | Core, CLI, Console | [design-registry.md](https://github.com/weftplane/weftplane-registry/blob/main/docs/design-registry.md) |
+| C3 | OCI artifact specification (media types, bundle layout, referral schema) | weftplane-registry | CLI, Operator, Gate, community publishers | [design-registry.md](https://github.com/weftplane/weftplane-registry/blob/main/docs/design-registry.md) |
+| C4 | CRD schemas, `agents.weftplane.io/v1alpha1` | weftplane-operator | Core, CLI, Console, Gate, GitOps users | [design-operator.md](https://github.com/weftplane/weftplane-operator/blob/main/docs/design-operator.md) |
+| C5 | Policy rule DSL (CEL built-ins) + webhook admission contract + decision-id annotation and Gate-owned `PolicyCompliant`/`Verified` condition writes on CR status (written post-admission by Gate's controller — a validating webhook cannot mutate) + condition reason vocabulary (defined in the Gate design record) + publish-pending visibility at admission | weftplane-gate | Operator, Registry, Core | [design-gate.md](https://github.com/weftplane/weftplane-gate/blob/main/docs/design-gate.md) |
+| C6 | Approval workflow API + audit event schema | weftplane-gate | Core, Console, CLI | [design-gate.md](https://github.com/weftplane/weftplane-gate/blob/main/docs/design-gate.md) |
+| C7 | Weft Agent registration + control-stream protobuf — **the hub runs in Core (port 9443)** | weftplane-core | weftplane-agent, Core | [design-fleet.md](https://github.com/weftplane/weftplane-fleet/blob/main/docs/design-fleet.md) |
+| C8 | Model routing API, MCP gateway contract, A2A endpoint | weftplane-gateway | agents (runtime), Studio | [design-gateway.md](https://github.com/weftplane/weftplane-gateway/blob/main/docs/design-gateway.md) |
+| C9 | Agent telemetry semantic conventions + Lens query API | weftplane-lens | Gateway, runtimes, Console (via Core proxy — Console never calls Lens directly, §6.2) | [lens docs/design.md](https://github.com/weftplane/weftplane-lens/blob/main/docs/design.md) |
+| C10 | CLI command contract (`wftctl`) | weftplane-cli | users, CI | [design-cli.md](https://github.com/weftplane/weftplane-cli/blob/main/docs/design-cli.md) |
+| C11 | Event envelope (`io.weftplane.*` CloudEvents) + webhook subscription API | weftplane-core | all (this doc §D8 defines envelope) | envelope: here; subscriptions: [design-core.md](https://github.com/weftplane/weftplane-core/blob/main/docs/design-core.md) |
+| C12 | Umbrella Helm chart values contract | weftplane (umbrella) | installers | [chart/weftplane/](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) |
 
 ## 10. Key End-to-End Scenarios
 
@@ -439,24 +433,20 @@ Private OCI registry mirror; cosign verification offline (Fulcio roots bundled);
 | Lens ingest lag | p95 < 10 s |
 | Durability | Audit log: zero loss (write-ahead + hash chain); catalog: PITR backups, RPO 15 min, RTO 1 h |
 
-## 12. Document Conventions for All Component Specs
-
-Every `design-<component>.md` must follow this outline (in order): 1 Purpose · 2 Goals/Non-goals · 3 Architecture (with diagrams) · 4 Data model · 5 Interfaces/APIs · 6 Key flows (referencing S1–S6) · 7 Security considerations · 8 Testing strategy · 9 Deployment/operations · 10 Risks · 11 Open questions · 12 Decision log.
-
 ## 13. Decision Log
 
 | Decision | Rationale | Alternatives considered |
 |---|---|---|
 | Multi-repo, one repo per component | Community decoupling, independent releases | Monorepo (rejected: coupling, CI scale) |
 | OCI registries as artifact storage | Ubiquitous infrastructure, cosign/oras ecosystem | Custom blob store, Git LFS, S3-only |
-| kagent as first runtime adapter | K8s-native, CRD-based, active ecosystem. Note: kagent 1.x requires a Harness/substrate (worker-pool) prerequisite — the Weftplane chart must supply a default Harness and the adapter fails closed without it (see `design-operator.md`) | Direct Deployment rendering (kept as "custom agent" adapter), LangGraph infra |
+| kagent as first runtime adapter | K8s-native, CRD-based, active ecosystem. Note: kagent 1.x requires a Harness/substrate (worker-pool) prerequisite — the Weftplane chart must supply a default Harness and the adapter fails closed without it (see the [Operator design record](https://github.com/weftplane/weftplane-operator/blob/main/docs/design-operator.md)) | Direct Deployment rendering (kept as "custom agent" adapter), LangGraph infra |
 | CEL primary / OPA optional for policy | K8s-native, no extra dep for common rules | OPA-only, Kyverno reuse (insufficient domain model) |
 | Egress-only workload clusters (Weft Agent) | Enterprise security posture; no inbound firewalling. Egress-only removes inbound attack surface but not exfiltration: outbound channels (Gateway, MCP, A2A, telemetry, control stream) each require their own egress policy (D6 runtime) and remain the platform's responsibility. | In-cluster agents / kube-apiserver federation (rejected) |
 | Postgres as catalog/audit store; CRDs as desired-state store | Right tool per state class (S1/S2 principles) | Everything-in-etcd (rejected: scale, GC), everything-in-Postgres (loses GitOps) |
 | Standalone Core REST API, not K8s aggregated API | Registry/Gate data is Postgres-native; simpler authz | `k8s.io/apiserver` aggregation (deferred, §D3) |
 | ConnectRPC internally, REST publicly | Streaming + typed contracts internally; universal clients externally | gRPC-gateway, pure REST internal |
 | CloudEvents + webhooks (NATS optional later) | Standard envelope, zero mandatory infra | NATS/Kafka mandatory (rejected for T0/T1) |
-| ClickHouse for telemetry | Compressed columnar store, fast time-series + trace queries | Postgres (won't scale), Loki-only (no cost metering) |
+| Postgres-backed telemetry (Lens) | Durable usage/token metering without new infrastructure; a columnar store (ClickHouse) remains a design-direction item | ClickHouse now (no released chart consumes it), Loki-only (no cost metering) |
 | Apache-2.0 + DCO | Frictionless adoption & contribution | CLA (deferred) |
 | CLI binary `wftctl`, config in `~/.weftplane/` | `weftctl` conflicts with an existing project; avoids WeftOS collision | `weftplane` binary (reserved for possible rename, kept as alias) |
 | Console/CLI never touch Kubernetes directly | Centralized authz, audit, and multi-cluster abstraction | Direct kubeconfig usage (allowed in `wftctl dev` local mode and for cluster bootstrap via `wftctl cluster register`, §D10) |
@@ -473,16 +463,12 @@ Every `design-<component>.md` must follow this outline (in order): 1 Purpose · 
 | R3 | Policy DSL grows into a second language | CEL built-ins are a fixed, versioned set; anything beyond → Rego, not new CEL libs |
 | R4 | Token-cost attribution inaccuracy undermines trust | Gateway-side metering is the fallback source of truth; reconcile with provider invoices in Lens |
 | R5 | Multi-repo drift (contracts diverge from code) | Contract index (§9) + CI contract tests generated from OpenAPI/proto; release checklist verifies |
-| R6 | A2A/MCP spec churn | Version-pin protocols per release; Gateway translates; track upstream in `design-gateway.md` open questions |
+| R6 | A2A/MCP spec churn | Version-pin protocols per release; Gateway translates; track upstream in the Gateway design record's open questions |
 
 **Open questions (tracked to resolution in component docs)**
 
-1. Registry search: Postgres FTS sufficient up to what scale before Meilisearch/OpenSearch? (→ `design-registry.md`)
-2. Do we ship a bundled Dex in the umbrella chart by default or make OIDC strictly bring-your-own? (→ `design-core.md`)
-3. AgentWorkflow engine: custom state machine vs. reusing Argo Workflows as a backend? (→ `design-operator.md`, post-GA)
-4. Webhook payload schema versioning policy for enterprise event consumers (→ `design-core.md`)
-5. Air-gapped Fulcio/Rekor mirror story details (→ `design-gate.md`)
-
----
-
-*Next documents in dependency order: `design-core.md` → `design-registry.md` → `design-operator.md` → `design-gate.md` → `design-fleet.md` → `design-gateway.md` → `design-lens.md` → `design-console.md` → `design-studio.md` → `design-cli.md`.*
+1. Registry search: Postgres FTS sufficient up to what scale before Meilisearch/OpenSearch? (Registry design record)
+2. Do we ship a bundled Dex in the umbrella chart by default or make OIDC strictly bring-your-own? (Core design record)
+3. AgentWorkflow engine: custom state machine vs. reusing Argo Workflows as a backend? (Operator design record, post-GA)
+4. Webhook payload schema versioning policy for enterprise event consumers (Core design record)
+5. Air-gapped Fulcio/Rekor mirror story details (Gate design record)
