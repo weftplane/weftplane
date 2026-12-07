@@ -1,3 +1,27 @@
+# weftplane (umbrella) — v1.0.1
+
+Released 2026-12-05. All ten public components re-cut at v1.0.1 following
+the repository consolidation; charts are `1.0.1`, images `v1.0.1`, and the
+CLI release ships goreleaser assets only (no image, no chart).
+
+## Fixed
+
+- Core: orphaned-pin fix and the 9-CRD fixture set — the Operator ships
+  nine `agents.weftplane.io` CRDs (including `sandboxruns`), matching the
+  shipped controllers.
+- Release-artifact parity restored: the v1.0.0 GitHub releases were
+  drafts (their assets were unreachable publicly); v1.0.1 is the public
+  release line.
+
+## Notes
+
+- v1.0.1 is install-verified end-to-end on a production-grade RKE2
+  cluster with durable PVC-backed datastores: the full agent lifecycle
+  (publish → govern → render → run → evaluate) ran with zero bypasses.
+- Studio remains a private platform component, not released.
+
+---
+
 # weftplane (umbrella) — v1.0.0
 
 Platform umbrella: docs, compatibility matrix, community files, and the
