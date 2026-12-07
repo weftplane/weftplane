@@ -1,6 +1,6 @@
 # Weftplane umbrella chart values.
 #
-# This chart is a skeleton and installs nothing yet: it has no dependencies
-# and no templates. The per-component charts are the supported install path
-# for v1.0.0; umbrella composition lands post-GA.
+# This chart is a skeleton and installs nothing: it has no dependencies
+# and no templates. The per-component charts are the supported install
+# path (charts use bare semver, e.g. --version 1.0.1; images use v-tags).
 {}

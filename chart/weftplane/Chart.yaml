@@ -2,5 +2,5 @@ apiVersion: v2
 name: weftplane
 description: Umbrella chart for the Weftplane platform (skeleton — installs nothing yet).
 type: application
-version: 1.0.0
-appVersion: 1.0.0
+version: 1.0.1
+appVersion: 1.0.1
