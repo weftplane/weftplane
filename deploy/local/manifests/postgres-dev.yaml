@@ -58,6 +58,18 @@ spec:
             - name: pg
               containerPort: 5432
               protocol: TCP
+          # TCP-only readiness: the entrypoint's init-time temp server
+          # listens on the unix socket with listen_addresses='' for ~0.1s
+          # before the real server starts, so a socket probe would mark the
+          # pod ready while initdb is still mid-flight and up.sh's psql
+          # execs would race it (-h forces the TCP listener, which only the
+          # real server has).
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-h", "127.0.0.1", "-p", "5432"]
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            timeoutSeconds: 3
           resources:
             requests:
               cpu: 50m

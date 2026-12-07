@@ -93,6 +93,54 @@ Charts reference pre-provisioned Secrets; private key material is never chart-re
 - **Gateway** — `agentTls` secret (8443), the **`internalTls` trio (9443 — required, see §5)**, Gate client cert + Gate serving CA, database credentials, lease keys, provider keys (`wp-{workspace}-{provider}` Secrets in the `keysNamespace`, default `weftplane-keys`).
 - **Console** — Lens query-token Secret (key `lens-query-token`).
 
+### Generating key material
+
+All of the private material above is ordinary `openssl` output — no
+special tooling. These commands were verified against macOS LibreSSL
+(3.x) and current OpenSSL (3.x/4.x) alike. The one rule: keep the
+**default named-curve form** for EC keys — never pass
+`-param_enc explicit` (explicit parameters), which Go's EC parser
+rejects.
+
+**ES256 signing key** (Core `signing.existingSecret`, keys `pem` +
+`kid`):
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout -out signing.pem
+# -noout drops the EC PARAMETERS preamble: the Secret's `pem` value must
+# start with the EC PRIVATE KEY block, or the server-side parse fails.
+openssl pkey -pubout -outform DER < signing.pem | openssl sha256 | awk '{print $NF}' | cut -c1-12
+```
+
+Derive `kid` from the public key (first 12 hex chars of the SHA-256 of
+the pubkey DER) rather than inventing one.
+
+**Self-signed TLS with SANs** (the `tls.*` secrets):
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout -out ca.key
+openssl req -x509 -new -key ca.key -out ca.crt -days 3650 -subj "/CN=weftplane-dev-ca"
+
+openssl ecparam -name prime256v1 -genkey -noout -out tls.key
+openssl req -new -key tls.key -subj "/CN=weftplane-core" -out tls.csr
+printf 'subjectAltName=DNS:weftplane-core,DNS:weftplane-core.weftplane.svc,DNS:localhost,IP:127.0.0.1\n' > san.cnf
+openssl x509 -req -in tls.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -out tls.crt -days 3650 -extfile san.cnf
+```
+
+List every name the cert is served as in `subjectAltName` — the
+in-cluster svc FQDN, `localhost`, and any node IPs clients dial.
+(`openssl req -addext "subjectAltName=…"` is an alternative to the
+extfile where supported.) SANs cannot be added after issuance: a leaf
+missing the name a client dials fails verification.
+
+**CA bundles.** A client-CA key (`ca.crt`) is simply the CA
+certificate(s) that signed the client leafs; concatenate several CAs
+into one bundle file when more than one issues clients.
+
+Store private keys off-repo with `0600` permissions — charts only ever
+reference the staged Secret by name.
+
 ## 4. Install order
 
 Install in dependency order — **Registry → Gate → Operator (CRDs first) → Core → Fleet → Agent → Lens → Gateway → Console**. The umbrella chart (`oci://ghcr.io/weftplane/weftplane`) installs nothing and is not part of this flow.
@@ -252,7 +300,7 @@ kubectl -n weftplane get secret weftplane-core-bootstrap \
 wftctl login --bootstrap-token             # token is read at the no-echo prompt
 ```
 
-`--bootstrap-token` is a boolean flag — the token is read from the prompt (or stdin via `wftctl login --bootstrap-token < token.txt`), never from a command-line argument. GitOps alternative: stage your own token in a Secret and point Core's chart at it via `bootstrap.existingSecret` — same single-use burn semantics. Then create real users and service accounts.
+`--bootstrap-token` is a boolean flag — the token is read from the prompt (or stdin via `wftctl login --bootstrap-token < token.txt`), never from a command-line argument. The login auto-executes the bootstrap checklist with the token's session — workspace `default` (created, or adopted if it exists), project `default` in it, and the `admin` role granted to `user:bootstrap-admin` (scope `workspace:default`) — then destroys the session; if a step fails, the session is kept and the remaining steps plus the error are printed. GitOps alternative: stage your own token in a Secret and point Core's chart at it via `bootstrap.existingSecret` — same single-use burn semantics. Then create real users and service accounts.
 
 ## 7. Cluster registration
 
@@ -288,3 +336,16 @@ Weftplane ships as standard OCI artifacts — charts and multi-arch images in GH
 4. Distribute PKI out-of-band: mTLS serving certs, client-CA bundles, and the agent's platform-CA ConfigMap (`weftplane-platform-ca`, key `ca.crt`).
 
 There is no dedicated offline-bundle tooling published in the current release — the path above is the documented registry-mirror pattern.
+
+## 10. Local development (T0)
+
+`make local-up` in the [umbrella repo](https://github.com/weftplane/weftplane) boots the whole T0 topology on kind. Prereqs: docker, kind, helm, kubectl, and openssl (macOS LibreSSL is fine — the script only uses default named-curve EC generation). It is fully hermetic: no live-cluster state is assumed, and every Secret is created **only if absent**, so re-runs keep credentials and certs stable.
+
+The script builds the three service images from the sibling repos (`weftplane-core`, `weftplane-registry`, `weftplane-operator`), applies the hermetic dev manifests (postgres-dev, clickhouse-dev, the plain-http `weftplane-oci` backend) plus the **nine** `agents.weftplane.io` CRDs, and installs the core/registry/operator charts with dev images. For a fresh machine it then provisions:
+
+- **Database** — waits for postgres-dev, creates role `wp_core` and database `weftplane_core` (guarded, idempotent), and stages the `weftplane-core-db` Secret (key `url`) with a generated password that is never echoed.
+- **Signing key** — mints an ES256 P-256 key into `weftplane-core-signing` (keys `pem` + a `kid` derived from the pubkey).
+- **TLS** — mints a dev CA (`CN=weftplane-dev-ca`) and a leaf covering `svc/weftplane-core`'s SANs (in-cluster names, `localhost`, the kind node IP) into `weftplane-core-tls`; it survives re-runs so served certs stay stable.
+- **Core wiring** — passes `tls.existingSecret=weftplane-core-tls` and `config.registryURL=http://weftplane-oci.weftplane.svc.cluster.local:5000` on every install/upgrade, and re-pins the hub NodePort 30944 on `svc/weftplane-core` (strategic merge preserves the 8081 ops port).
+
+First-run is the standard §6 flow: retrieve the token Core minted and run `wftctl login --bootstrap-token` — the login auto-executes the setup checklist (workspace `default`, project `default`, admin binding for the bootstrap user) with the token's session. Teardown: `make local-down`. Dev datastores are `emptyDir` and wiped on pod restart — this is a dev topology, not a production path.

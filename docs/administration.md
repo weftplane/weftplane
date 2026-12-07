@@ -247,6 +247,10 @@ renders the shared ingest-token Secret.
 | Agent bootstrap Secret | you, from cluster registration (§6.3) | `token` | `cluster.bootstrapSecretRef` (default `weftplane-bootstrap`) |
 | Platform CA ConfigMap | you (out-of-band PKI distribution) | `ca.crt` | `hub.ca.configMapRef` (default `weftplane-platform-ca`) — verifies **Core's** serving cert (the agent hub runs in Core on 9443) |
 
+For `openssl` recipes that generate the private material above
+(signing keys, TLS leaves, CA bundles), see
+[Installation §3 — Generating key material](installation.md#generating-key-material).
+
 ### 3.4 Provider keys
 
 Model-provider credentials live in dedicated Secrets, one per
@@ -323,20 +327,25 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   --set tls.secretName=gate-serving-tls \
   --set tls.clientCAKey=ca.crt \
   --set policyClients=sa/gateway \
-  --set postgres.existingSecret=gate-db \
-  --set gateServiceAccount=system:serviceaccount:weftplane:weftplane-gate
+  --set postgres.existingSecret=gate-db
 ```
 
 - **Fail-closed by design:** without `registry.url` every admission
   decision denies; without the client-CA key on the serving secret,
   Gate refuses eval/audit/approval traffic on 9443 (only the
   cert-less webhook and `/healthz` answer).
+- `registry.url` and `core.url` above are release-name independent:
+  the Registry and Core charts default `fullnameOverride`
+  (`weftplane-registry` / `weftplane-core`), so those service names
+  render identically whatever release name you install them under.
 - `policyClients` values are byte-exact Kubernetes service-account
   principals (e.g. `sa/gateway`) and only mount when a client CA is
   configured.
-- `gateServiceAccount` is a full principal string and must match the
-  namespace you install into (the chart default assumes
-  `weftplane-system`).
+- `gateServiceAccount` is a full principal string. Unset, the chart
+  computes it from the release namespace and the rendered ServiceAccount
+  name (`system:serviceaccount:<namespace>:<release>-weftplane-gate`),
+  so the pin matches the pod's identity under any release name or
+  namespace; set it explicitly only to pin a different identity.
 - Signature-verification policy rules additionally need the `roots`
   block (cosign keyring, Rekor/Fulcio files, identity allowlist, OCI
   pull credentials); rules that cannot be evaluated deny fail-closed.
@@ -708,8 +717,21 @@ wftctl login --bootstrap-token
 no-echo prompt, or from stdin (`wftctl login --bootstrap-token <
 token.txt`). It is never taken as a command-line argument.
 
-The token burns on first use. Create real users and service accounts
-afterward.
+The token burns on first use — but not before the setup checklist
+runs. `wftctl login --bootstrap-token` **auto-executes the §6.1
+bootstrap checklist** with the token's session, then destroys the
+session:
+
+1. workspace `default` (created, or adopted if it already exists),
+2. project `default` in workspace `default`,
+3. role `admin` granted to subject `user:bootstrap-admin`, scope
+   `workspace:default`.
+
+If a step fails, the session is kept and the remaining steps plus the
+error are printed (exit non-zero) so you can retry or finish by hand;
+on success you are left logged in as the admin. Create real users and
+service accounts afterward — the bootstrap identity is not for daily
+use.
 
 GitOps alternative: stage your own token in a Secret and point the
 chart at it with `bootstrap.existingSecret` (wired as a secretKeyRef
