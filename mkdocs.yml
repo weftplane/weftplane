@@ -4,8 +4,11 @@ site_url: https://weftplane.github.io/weftplane/
 
 nav:
   - Home: index.md
-  - Architecture: architecture.md
+  - Quickstart: quickstart.md
   - Installation: installation.md
+  - Configuration: configuration.md
   - Administration: administration.md
+  - Troubleshooting: troubleshooting.md
+  - Architecture: architecture.md
   - Design Records:
       - Platform design record: design/design-platform.md

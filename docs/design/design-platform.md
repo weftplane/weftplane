@@ -181,7 +181,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | **Gateway** | `weftplane-gateway` | Model routing (provider keys, budgets, fallback), MCP gateway, A2A endpoint | Model routing API, MCP proxy contract, A2A |
 | **Lens** | `weftplane-lens` | OTel ingestion, trace/tool-call/token/cost store, query API | OTel semantic conventions for agents, Lens query API |
 | **Console** | `weftplane-console` | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
-| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Private repository — not released |
+| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Public repository — released (chart 1.0.1) |
 | **CLI** | `weftplane-cli` | `wftctl` binary; full platform surface; CI-friendly | CLI contract ([design-cli.md](https://github.com/weftplane/weftplane-cli/blob/main/docs/design-cli.md)) |
 | **Umbrella** | `weftplane` | Brand, docs site, umbrella Helm chart, community files, release orchestration | Install experience |
 

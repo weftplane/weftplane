@@ -1,0 +1,199 @@
+# Quickstart
+
+The happy path from zero to a working Weftplane: one management cluster, one
+Postgres, nine Helm releases, a logged-in admin, and one attached workload
+cluster. Every command is copy-pasteable — replace `<placeholders>` and the
+few `<strong-password>` / `<32+-char-random>` values with your own. The full
+value surface, verification detail, and air-gap notes are in
+[Installation](installation.md); day-2 operation is in
+[Administration](administration.md).
+
+Assumptions for this path (all adjustable in [Installation](installation.md)):
+
+- Everything installs into the namespace `weftplane`; workload clusters use
+  `wp-*` namespaces.
+- One Postgres 14+ instance serves all components (each component owns its
+  own schema and role).
+- A Linux/macOS shell with `kubectl`, `helm` 3.8+, `openssl`, and `wftctl`
+  1.0.2 on `PATH`, pointed at your cluster.
+
+## 1. Provision the datastore
+
+One Postgres instance, one owner role, one login role per component:
+
+```sql
+CREATE ROLE wp_ddl NOLOGIN;
+CREATE ROLE wp_core     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
+CREATE ROLE wp_gate     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
+CREATE ROLE wp_registry LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
+CREATE ROLE wp_lens     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
+CREATE ROLE wp_gateway  LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
+CREATE ROLE wp_studio   LOGIN CREATEROLE PASSWORD '<strong-password>' IN ROLE wp_ddl;
+GRANT CREATE ON DATABASE postgres TO wp_core, wp_gate, wp_registry, wp_lens, wp_gateway, wp_studio;
+```
+
+Apply the Registry schema by hand (the server does not self-apply it):
+`migrations/001_registry_schema.sql` and `002_idempotency.sql` from the
+[weftplane-registry repo](https://github.com/weftplane/weftplane-registry).
+
+## 2. Generate key material
+
+```sh
+# ES256 signing key for Core (kid = first 12 hex of SHA-256 over the pubkey DER)
+openssl ecparam -name prime256v1 -genkey -noout -out signing.pem
+openssl pkey -pubout -outform DER < signing.pem | openssl sha256 | awk '{print $NF}' | cut -c1-12 > kid.txt
+
+# A CA and a leaf that covers every name Core is served as
+openssl ecparam -name prime256v1 -genkey -noout -out ca.key
+openssl req -x509 -new -key ca.key -out ca.crt -days 3650 -subj "/CN=weftplane-ca"
+openssl ecparam -name prime256v1 -genkey -noout -out core.key
+openssl req -new -key core.key -subj "/CN=weftplane-core" -out core.csr
+printf 'subjectAltName=DNS:weftplane-core,DNS:weftplane-core.weftplane.svc,DNS:localhost,IP:127.0.0.1\n' > san.cnf
+openssl x509 -req -in core.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out core.crt -days 3650 -extfile san.cnf
+```
+
+The remaining secrets follow the same recipes — the full matrix (every
+Secret, its keys, and which chart consumes it) is in
+[Installation §5](installation.md#5-secrets-to-stage-before-install).
+
+## 3. Stage the secrets
+
+DSNs and key material ride pre-provisioned Secrets; charts never take a
+password as a plain value. Write token material with `printf '%s'` —
+`echo` appends a newline, and hash-checked values are compared raw
+(Core 1.0.3+ trims, older releases do not):
+
+```sh
+kubectl create namespace weftplane
+
+kubectl -n weftplane create secret generic weftplane-core-db \
+  --from-literal=url='postgres://wp_core:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+kubectl -n weftplane create secret generic weftplane-core-signing \
+  --from-file=pem=signing.pem --from-literal=kid="$(cat kid.txt)"
+kubectl -n weftplane create secret generic weftplane-core-tls \
+  --from-file=tls.crt=core.crt --from-file=tls.key=core.key --from-file=ca.crt=ca.crt
+```
+
+Stage the remaining components' secrets the same way (`*-db` DSNs, Gate and
+Fleet serving TLS, the Fleet signing key, the Gateway `internalTls` trio) —
+the exact list is [Installation §5](installation.md#5-secrets-to-stage-before-install).
+
+## 4. Install the charts (in order)
+
+```sh
+helm install registry oci://ghcr.io/weftplane/weftplane-registry \
+  --version 1.0.2 -n weftplane \
+  --set backend.kind=distribution --set backend.url=<your-oci-backend-url> \
+  --set backend.existingSecret=registry-backend --set postgres.existingSecret=registry-db
+
+helm install gate oci://ghcr.io/weftplane/weftplane-gate \
+  --version 1.0.2 -n weftplane \
+  --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
+  --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
+  --set core.tls.existingSecret=gate-core-client --set core.tls.clientCASecret=core-client-ca \
+  --set tls.secretName=gate-serving-tls --set tls.clientCAKey=ca.crt \
+  --set postgres.existingSecret=gate-db
+
+helm install operator oci://ghcr.io/weftplane/weftplane-operator \
+  --version 1.0.2 -n weftplane --set webhook.enabled=true --set policy.source=gate
+
+helm install core oci://ghcr.io/weftplane/weftplane-core \
+  --version 1.0.3 -n weftplane \
+  --set config.registryURL=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
+  --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
+  --set tls.existingSecret=weftplane-core-tls
+
+helm install fleet oci://ghcr.io/weftplane/weftplane-fleet \
+  --version 1.0.2 -n weftplane \
+  --set apiTLS.existingSecret=fleet-tls --set networkPolicy.coreNamespace=weftplane
+
+helm install lens oci://ghcr.io/weftplane/weftplane-lens \
+  --version 1.0.1 -n weftplane \
+  --set database.urlSecret=lens-db --set queryTokens='<query-tokens-json>' --set cursorKey=<32+-char-random>
+
+helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
+  --version 1.0.1 -n weftplane \
+  --set gate.url=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
+  --set gate.clientCertSecret=gateway-gate-client --set gate.caSecret=gate-serving-ca \
+  --set agentTls.secretName=gateway-agent-tls \
+  --set internalTls.secretName=gateway-internal-tls --set internalTls.clientCASecret=gateway-internal-ca \
+  --set postgres.host=<postgres-host> --set postgres.credentialsSecret=gateway-db-creds \
+  --set clusterName=<this-clusters-name> --set leaseKeys.secretName=gateway-lease-keys
+
+helm install console oci://ghcr.io/weftplane/weftplane-console \
+  --version 1.0.5 -n weftplane \
+  --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
+  --set lens.queryTokenSecret=lens-query-token
+
+helm install studio oci://ghcr.io/weftplane/weftplane-studio \
+  --version 1.0.1 -n weftplane \
+  --set tls.existingSecret=studio-tls --set database.existingSecret=studio-db \
+  --set core.url=http://weftplane-core.weftplane.svc.cluster.local:8081 \
+  --set core.servicePrincipal.existingSecret=studio-principal
+```
+
+Verify each release before moving to the next — the per-chart checks are in
+[Installation §6](installation.md#6-per-component-install). At minimum:
+
+```sh
+kubectl get crds | grep -c agents.weftplane.io        # 9
+helm list -n weftplane                                # all releases deployed
+kubectl -n weftplane get pods                         # all Running/Ready
+kubectl get validatingwebhookconfigurations           # the operator's admission VWC is present
+```
+
+## 5. First-run admin
+
+Core mints a single-use, 24-hour admin token (`wfp_boot_` prefix) into the
+`weftplane-core-bootstrap` Secret. Log in with it — the login auto-creates
+workspace `default`, project `default`, and the bootstrap admin binding:
+
+```sh
+kubectl -n weftplane get secret weftplane-core-bootstrap \
+  -o jsonpath='{.data.token}' | base64 -d   # single use, 24h TTL
+wftctl login --bootstrap-token             # token is read at the no-echo prompt
+wftctl whoami
+```
+
+The Console's session-pickup login is disabled by chart default; enable it
+with `--set pickupDisabled=0` (or configure OIDC) if you plan to log in
+through the browser. For plain-HTTP (non-TLS) exposure of the Console, also
+set `--set csp.upgradeInsecureRequests=false` — see
+[Installation §7](installation.md#7-exposure).
+
+## 6. Attach a workload cluster
+
+1. Register it (Platform-admin scope) — the response carries a single-use
+   bootstrap token:
+
+   ```sh
+   curl -X POST https://<core-address>/v1/clusters \
+     -H "Authorization: Bearer $WFTCTL_TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"name":"<cluster-name>"}'
+   ```
+
+2. Stage the token and the hub CA in the target namespace, then install the
+   Agent (steps and required values in
+   [Installation §8](installation.md#8-cluster-registration-and-the-agent)).
+3. Watch it connect:
+
+   ```sh
+   curl -H "Authorization: Bearer $WFTCTL_TOKEN" https://<core-address>/v1/clusters
+   # [{"id":"...","name":"<cluster-name>","status":"connected","lastSeen":"..."}]
+   ```
+
+## 7. Smoke check the loop
+
+```sh
+wftctl get agents          # the release list (there is no `get releases`)
+curl localhost:8081/healthz   # after kubectl -n weftplane port-forward svc/weftplane-core 8081:8081
+```
+
+Then apply a minimal `AgentDefinition` + `AgentRelease`: the Operator renders
+it, Gate stamps `PolicyCompliant`, and `wftctl get agents` shows the release.
+
+Where to go next: [Installation](installation.md) for the complete value
+surface and production posture, [Configuration](configuration.md) for
+workspaces, agents, telemetry, and policy, and
+[Troubleshooting](troubleshooting.md) when something refuses to boot.

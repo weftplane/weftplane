@@ -40,10 +40,13 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 
 ## Where to start
 
-- **[Installation](installation.md)** — prerequisites, datastore provisioning, and the per-component Helm install path for the current release.
+- **[Quickstart](quickstart.md)** — the happy path from zero to a working platform, copy-pasteable.
+- **[Installation](installation.md)** — prerequisites, datastore provisioning, secrets, and the chart-by-chart install path with verification at every step.
+- **[Configuration](configuration.md)** — workspaces and roles, agent runtimes, telemetry bindings, and policy.
+- **[Administration](administration.md)** — the deep reference: secrets matrix, TLS/PKI, day-2 operations, token rotation, upgrades, and backups.
+- **[Troubleshooting](troubleshooting.md)** — every known failure mode as symptom → cause → fix.
 - **[Architecture](architecture.md)** — the component map, trust model, state stores, and request paths.
-- **[Administration](administration.md)** — secrets, configuration, day-2 operations, and troubleshooting.
 
 ## Status
 
-**v1.0.1** (released 2026-12-05) is the current release: all ten public components re-cut, install-verified end-to-end on a production-grade cluster. The per-component Helm charts are the supported install path; the [umbrella chart](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) is a skeleton by design and installs no resources. See the [CHANGELOG](https://github.com/weftplane/weftplane/blob/main/CHANGELOG.md) and the [platform design record](design/design-platform.md) for the normative cross-component decisions.
+Components version independently; the current per-chart release set is tabled in [Installation §1.1](installation.md#11-component-versions-current-release-set). The per-component Helm charts are the supported install path; the [umbrella chart](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) is a skeleton by design and installs no resources. See the [CHANGELOG](https://github.com/weftplane/weftplane/blob/main/CHANGELOG.md) and the [platform design record](design/design-platform.md) for the normative cross-component decisions.

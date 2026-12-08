@@ -39,11 +39,12 @@ model and tool traffic, and metering the result.
 | Gateway | `weftplane-gateway` | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
 | Lens | `weftplane-lens` | Usage/telemetry ingest and query API |
 | Console | `weftplane-console` | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
+| Studio | `weftplane-studio` | Agent authoring studio (drafts, evalsets, runs, grading) — optional add-on, no deploy/inference critical path |
 | Umbrella | `weftplane` | Skeleton chart — declares no dependencies and installs no resources |
 
-The CLI (`wftctl`) ships as a release binary, not a chart. Studio is not
-released. Fleet and the Agent are two charts from the same repository
-(`charts/fleet` and `charts/agent`).
+The CLI (`wftctl`) ships as a release binary, not a chart. Fleet and the
+Agent are two charts from the same repository (`charts/fleet` and
+`charts/agent`).
 
 ### How traffic flows
 
@@ -87,6 +88,8 @@ chart-verified):
 | Lens | 4317 | OTLP/gRPC ingest |
 | Lens | 9443 | Query API (mTLS-free but token-gated; opens only when configured) |
 | Lens | 8081 | Ops |
+| Studio | 9447 | TLS REST API (+ `/openapi.json`) |
+| Studio | 8082 | Ops (`/healthz`, `/readyz`, `/metrics`) — the only unauthenticated surfaces |
 | Console | — | Served through the ingress (or port-forward) |
 
 ## 2. Prerequisites
@@ -110,10 +113,10 @@ chart-verified):
 - **An OIDC issuer** (recommended, not required). Without one, OIDC
   login is unavailable but bootstrap and API-token authentication still
   work — see §6.1.
-- **`wftctl` 1.0.1** — from the [weftplane-cli v1.0.1 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.1)
+- **`wftctl` 1.0.2** — from the [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2)
   (multi-platform archives with SHA-256 checksums) or
-  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.1`.
-  `wftctl version` must print `1.0.1` (and contract `c10-v1`) — a
+  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.2`.
+  `wftctl version` must print a release number — a
   binary printing `dev` is not a release build.
 - **Sizing baseline** (single-cluster topology, from the platform design
   doc): control-plane services idle around ≤ 4 vCPU / 8 GiB combined;
@@ -149,7 +152,8 @@ the charts:
    CREATE ROLE wp_registry LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
    CREATE ROLE wp_lens     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
    CREATE ROLE wp_gateway  LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
-   -- Studio is a private platform component; provision its role only if you run it.
+   -- Studio owns the `studio` schema; CREATEROLE lets its migration provision
+   -- the `studio` NOLOGIN role on first boot. Provision it only if you run Studio.
    CREATE ROLE wp_studio   LOGIN CREATEROLE PASSWORD '<strong-password>' IN ROLE wp_ddl;
 
    GRANT CREATE ON DATABASE postgres TO wp_core, wp_gate, wp_registry, wp_lens, wp_gateway, wp_studio;
@@ -249,7 +253,7 @@ renders the shared ingest-token Secret.
 
 For `openssl` recipes that generate the private material above
 (signing keys, TLS leaves, CA bundles), see
-[Installation §3 — Generating key material](installation.md#generating-key-material).
+[Installation §4 — Generating key material](installation.md#4-generating-key-material).
 
 ### 3.4 Provider keys
 
@@ -267,14 +271,18 @@ is a Secret update.
 Charts and images live in the same GHCR org but in different tag
 spaces — this trips everyone eventually:
 
-- **Charts use bare semver:** `--version 1.0.1`. All ten chart package
+- **Charts use bare semver:** `--version 1.0.2`. All chart package
   names are the full repository names (`weftplane-core`, …,
-  `weftplane-console`).
-- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.1`. Never
-  pull an image at bare `1.0.1` — that tag belongs to the chart. One
+  `weftplane-console`, `weftplane-studio`); the Lens chart is
+  `weftplane-lens`. Components version independently — the current
+  per-chart set is tabled in
+  [Installation §1.1](installation.md#11-component-versions-current-release-set).
+- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.2`. Never
+  pull an image at bare `1.0.2` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.1`); `weftplane-console` is the
-  chart only.
+  (`ghcr.io/weftplane/console:v1.0.5`); `weftplane-console` is the
+  chart only. The Studio chart's default image tag is `v1.0.0` — the
+  Studio image has no `v1.0.1`.
 
 All images are multi-arch (linux/amd64 + linux/arm64).
 
@@ -294,6 +302,8 @@ Install in this order:
 7. **Lens** — independent; the Gateway consumes its ingest token.
 8. **Gateway** — needs Gate (policy) and Lens (usage ingest).
 9. **Console** — needs Core and (for dashboards) Lens.
+10. **Studio** (optional) — needs Core's URL (+ the Gateway for run/judge
+    surfaces).
 
 The umbrella chart (`oci://ghcr.io/weftplane/weftplane`) installs
 nothing and is not part of this flow.
@@ -302,7 +312,7 @@ nothing and is not part of this flow.
 
 ```sh
 helm install registry oci://ghcr.io/weftplane/weftplane-registry \
-  --version 1.0.1 -n weftplane \
+  --version 1.0.2 -n weftplane \
   --set backend.kind=distribution \
   --set backend.url=<your-oci-backend-url> \
   --set backend.existingSecret=registry-backend \
@@ -319,7 +329,7 @@ helm install registry oci://ghcr.io/weftplane/weftplane-registry \
 
 ```sh
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.1 -n weftplane \
+  --version 1.0.2 -n weftplane \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
   --set core.tls.existingSecret=gate-core-client \
@@ -354,7 +364,7 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
 
 ```sh
 helm install operator oci://ghcr.io/weftplane/weftplane-operator \
-  --version 1.0.1 -n weftplane \
+  --version 1.0.2 -n weftplane \
   --set webhook.enabled=true \
   --set policy.source=gate
 ```
@@ -365,9 +375,20 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
   `sandboxruns`).
 - **Enable the validating webhook (`webhook.enabled=true`) for any
   full-platform install.** It defaults off so the Operator can run
-  standalone; its failure policy is `Fail`, and the validating
-  webhook configuration is applied by post-install hook after the
-  Deployment is Available.
+  standalone. Chart 1.0.2 ships admission complete from `helm install`
+  alone: the serving-cert Secret and the ValidatingWebhookConfiguration
+  render as regular chart resources — no post-install hook, no
+  `kubectl` post-steps — with one rule per served path across all nine
+  CRDs (including `sandboxruns`) and `webhook.failurePolicy` from values
+  (default `Fail`).
+- The serving-cert Secret (`<release>-webhook-cert`) is the source of
+  truth: upgrades **reuse** the stored CA pair, so admission never gaps
+  mid-roll. Deliberate rotation = delete that Secret, then `helm
+  upgrade` — a fresh pair is minted and the VWC `caBundle` updated in
+  the same apply.
+- `webhook.namespaceExclude` (default `weftplane-system`) and the
+  release namespace are both excluded from the VWC's namespaceSelector
+  (self-install deadlock avoidance).
 - `policy.source` is `none` (default) or `gate`. Point it at Gate for
   full-platform installs.
 - The kagent adapter (`adapters.kagent.enabled=true`) and the custom
@@ -384,7 +405,7 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
 
 ```sh
 helm install core oci://ghcr.io/weftplane/weftplane-core \
-  --version 1.0.1 -n weftplane \
+  --version 1.0.3 -n weftplane \
   --set config.registryURL=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
   --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
@@ -407,12 +428,16 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
   validated when Core sits behind a proxy.
 - Without `config.idpIssuer`, OIDC routes return 503
   (`oidc-unconfigured`), but bootstrap and API-token auth work (§6.1).
+- Core 1.0.3 additions: `GET /v1/clusters` returns
+  `[{id, name, status, lastSeen}]` from the cluster store, and staged /
+  submitted bootstrap tokens are trimmed server-side (whitespace in a
+  staged token no longer breaks the hash comparison — see §6.1).
 
 ### 4.7 Fleet
 
 ```sh
 helm install fleet oci://ghcr.io/weftplane/weftplane-fleet \
-  --version 1.0.1 -n weftplane \
+  --version 1.0.2 -n weftplane \
   --set apiTLS.existingSecret=fleet-tls \
   --set networkPolicy.coreNamespace=weftplane
 ```
@@ -439,7 +464,7 @@ token and the hub CA **before** install — do §6.3 first, then:
 ```sh
 kubectl create namespace wp-prod
 helm install agent oci://ghcr.io/weftplane/weftplane-agent \
-  --version 1.0.1 -n wp-prod \
+  --version 1.0.2 -n wp-prod \
   --set hub.endpoint=<core-host>:9443 \
   --set cluster.name=<registered-cluster-name> \
   --set networkPolicy.apiserverCidr=<apiserver-cidr> \
@@ -457,7 +482,10 @@ helm install agent oci://ghcr.io/weftplane/weftplane-agent \
 - `rolebindingNamespaces` is an install-time requirement: it must list
   every `wp-*` namespace that will receive delivered work. The Agent
   cannot create RoleBindings at delivery time; missing namespaces
-  fail with Forbidden at server-side-apply. New receiving namespaces
+  fail with Forbidden at server-side-apply. The agent's own release
+  namespace is always covered — do **not** list it there (a second
+  same-named RoleBinding with a different `roleRef` is rejected by
+  server-side apply over the immutable field). New receiving namespaces
   therefore require a chart upgrade (or add them at install).
 - The bootstrap Secret (default `weftplane-bootstrap`, key `token`)
   and platform-CA ConfigMap (default `weftplane-platform-ca`, key
@@ -507,7 +535,7 @@ helm install lens oci://ghcr.io/weftplane/weftplane-lens \
 ```sh
 helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --version 1.0.1 -n weftplane \
-  --set gate.url=weftplane-gate.weftplane.svc.cluster.local:9443 \
+  --set gate.url=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
   --set gate.clientCertSecret=gateway-gate-client \
   --set gate.caSecret=gate-serving-ca \
   --set agentTls.secretName=gateway-agent-tls \
@@ -540,7 +568,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
 
 ```sh
 helm install console oci://ghcr.io/weftplane/weftplane-console \
-  --version 1.0.1 -n weftplane \
+  --version 1.0.5 -n weftplane \
   --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
   --set lens.queryTokenSecret=lens-query-token
 ```
@@ -551,15 +579,67 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
 - `lens.queryUrl` empty means `/v1/lens/*` endpoints return 503. The
   query token is platform-scope and stays in the backend; the SPA
   never sees it.
+- `service.type` (default `ClusterIP`) and `service.nodePort` (new in
+  1.0.5) expose the BFF directly — prefer the ingress, or a dedicated
+  Helm-unmanaged Service; see §7.1 for why chart-owned Services must
+  not be `kubectl patch`ed.
+- `csp.upgradeInsecureRequests` (default `true`, new in 1.0.5) wires the
+  `upgrade-insecure-requests` CSP directive. Behind TLS, leave it on.
+  For plain-HTTP exposure (demo NodePorts) set it `false` — otherwise
+  the SPA upgrades its own assets to HTTPS and never loads.
 - `ingress.enabled` defaults true with class `nginx` and host
   `console.weftplane.local` (TLS off by default) — set `ingress.host`
   and TLS for production, or disable and front the service yourself.
 - `cookieSecure` defaults to `"1"` — correct behind TLS. Only set
   `"0"` for plain-HTTP demos.
+- `pickupDisabled` defaults `"1"` — session pickup is off in the
+  shipped posture; set `"0"` to enable the bootstrap-token login path.
 - `networkPolicy.profile` is `core` (default: DNS + egress to
   `coreNamespace:corePort` only) or `open` (dev posture).
 
-### 4.12 Resource defaults
+### 4.12 Studio (optional)
+
+```sh
+helm install studio oci://ghcr.io/weftplane/weftplane-studio \
+  --version 1.0.1 -n weftplane \
+  --set tls.existingSecret=studio-tls \
+  --set database.existingSecret=studio-db \
+  --set core.url=http://weftplane-core.weftplane.svc.cluster.local:8081 \
+  --set core.servicePrincipal.existingSecret=studio-principal
+```
+
+- One Deployment serves the TLS REST API on **9447** (`/openapi.json`)
+  and the unauthenticated ops surface on **8082** (`/healthz`,
+  `/readyz`, `/metrics`).
+- `tls.existingSecret` (keys `tls.crt`/`tls.key`) is **required
+  in-cluster** — the process refuses to serve without TLS material
+  (fail fast). `core.url` is required in-cluster too (authn has no
+  JWKS source otherwise).
+- `database.existingSecret` (key `url`) points at the `wp_studio` DSN;
+  the first boot's migrations create the `studio` schema and — when the
+  connecting role has CREATEROLE — the `studio` NOLOGIN role with
+  grants on that schema only. Issue a login role afterward:
+  `CREATE ROLE studio_login LOGIN PASSWORD '<from your secret manager>'; GRANT studio TO studio_login;`
+- `core.servicePrincipal.existingSecret` (key `credential`) carries the
+  `sa/studio` credential for Core/Gateway calls. The ServiceAccount has
+  `automountServiceAccountToken: false` and the chart renders **no
+  RBAC rules** — Studio issues no API-server calls.
+- `gateway.url` enables the token exchange + infer surfaces (unset =
+  run/judge disabled); the exchange credential is a projected
+  service-account token (audience `weftplane-gateway`).
+- `executor.enabled` turns on the run lifecycle driver — requires
+  `core.url`, the principal Secret, and `gateway.url`, and is a
+  single-writer loop: **keep `replicaCount` at 1 when enabled** (the
+  template refuses to render otherwise; default replicaCount is 2).
+- `service.type` / `service.nodePort` (new in 1.0.1) expose the API
+  port — mind the NetworkPolicy: the API port admits only the release
+  namespace plus `networkPolicy.allowedPeerNamespaces`, so pin your
+  ingress source or the NodePort is dead from outside.
+- `networkPolicy.databaseCIDR` (Postgres egress, port-pinned 5432) and
+  `networkPolicy.probeCIDR` (kubelet probes on the ops port) are
+  wide/placeholder by default — pin both per cluster in production.
+
+### 4.13 Resource defaults
 
 Chart defaults (requests → limits), useful for capacity planning:
 
@@ -574,6 +654,7 @@ Chart defaults (requests → limits), useful for capacity planning:
 | Lens | 200m / 256Mi | 1 / 512Mi |
 | Gateway | 500m / 512Mi | 2 / 1Gi |
 | Console | 50m / 64Mi | (memory) 256Mi |
+| Studio | 100m / 128Mi | 500m / 256Mi |
 
 ## 5. Configuration
 
@@ -740,6 +821,14 @@ single-use burn semantics. On clusters where no active bootstrap
 token exists and none is staged, the chart does not pre-create one —
 Core owns that Secret.
 
+Staging rules for a BYO token (the GitOps path, or an admin-recovery
+Secret): the value **must start with `wfp_boot_`** — Core prefix-checks
+the raw submitted token before hashing — and it should be written
+**without a trailing newline** (`printf '%s'`; Core 1.0.3+ trims
+staged and submitted tokens, older releases hash raw). After changing
+a staged token's **value**, restart Core — a Secret value change is
+not a pod-spec change and Helm will not roll it (§7.1).
+
 ### 6.2 Log in
 
 `wftctl login` (OIDC device flow, requires a reachable issuer) or the
@@ -762,6 +851,12 @@ bootstrap path above. Verify with `wftctl whoami`.
    CA**.
 4. Install the Agent chart (§4.8).
 
+Verification (Core 1.0.3+): `GET /v1/clusters` returns
+`[{id, name, status, lastSeen}]` — the cluster flips to `connected`
+with a fresh `lastSeen` once the control stream is up. On older cores
+there is no list route; verify via the `iam.clusters` row
+(`status=connected`) and clean Fleet relay logs.
+
 Deleting or retiring the cluster in Core revokes its tokens and
 certificate immediately.
 
@@ -777,7 +872,7 @@ wftctl version && wftctl whoami
 The full end-to-end loop (apply an AgentDefinition + AgentRelease,
 watch the Operator render it, Gate stamp `PolicyCompliant`, list with
 `wftctl get agents` — there is no `get releases`) is the smoke path in
-[Installation §8](installation.md#8-smoke-checks).
+[Installation §10](installation.md#10-smoke-checks).
 
 ## 7. Day-2 operations
 
@@ -799,6 +894,29 @@ For a minor upgrade:
    Postgres fails Gate's startup. Drain traffic from the old
    replica before rolling, so the new replica starts with the
    database available.
+4. **Never `kubectl patch` a chart-owned Service.** A manual
+   `kubectl patch svc … -p '{"spec":{"type":"NodePort"}}'` claims
+   `.spec.type` under its own field manager; the next
+   `helm upgrade` then fails on that field — and `--take-ownership`
+   does **not** clear it. Recover: patch the Service back to
+   `ClusterIP`, upgrade, and expose via the chart's `service.type`/
+   `service.nodePort` values (Core; Console ≥ 1.0.5; Studio ≥ 1.0.1)
+   or a dedicated Helm-unmanaged Service.
+5. **Changing a Secret's value does not restart anything.** Helm
+   re-renders the Deployment only when its *spec* changes; a rotated
+   DSN/token/key in an `existingSecret` is invisible to it. After any
+   secret-value change, roll the consumer explicitly
+   (`kubectl -n <ns> rollout restart deploy/<name>`) or the old
+   credential stays live in the pod's env. (Changing a chart env var
+   *value* — e.g. `--set pickupDisabled=0` — is a spec change and
+   does restart.)
+6. **Upgrading off a wedged chart-1.0.1 Operator release.** Its
+   pre-delete hook Job can never succeed, so plain `helm uninstall` of
+   the old release blocks. Uninstall with `--no-hooks` (or delete the
+   leftover hook Job first), then install 1.0.2. Orphaned 1.0.1 hook
+   resources (Job, ServiceAccount, ClusterRole/Binding, ConfigMap) are
+   not release-managed by 1.0.2 — delete them by hand. Full procedure:
+   [Troubleshooting §1](troubleshooting.md#helm-uninstall-of-a-wedged-101-operator-release-hangs).
 
 For a major upgrade, run the new version side-by-side and migrate —
 the policy explicitly does not promise in-place major upgrades.
@@ -813,13 +931,14 @@ What the platform documents today:
 | Credential | Rotation story |
 |---|---|
 | Core API tokens | Mandatory expiry; default 90 days, cap 365. Issue new, let old expire (or revoke via the API). |
-| Bootstrap token | Single-use by design — nothing to rotate; re-mint via a fresh cluster registration or the `bootstrap.existingSecret` GitOps path (§6.1). |
+| Staged bootstrap/admin tokens (`wfp_boot_…`) | Single-use by design; re-mint via a fresh cluster registration or the `bootstrap.existingSecret` GitOps path (§6.1). Restage = write the Secret with `printf '%s'` (no trailing newline) **and roll the consumer Deployment** (§7.1 rule 5). |
 | Core verification keys | Add a `CORE_VERIFY_PEM_<kid>` key to an `extraEnvSecrets` Secret; both old and new `kid`s verify during the overlap. |
 | Gateway lease keys | Write the new key to `current.pem`, move the old to `previous.pem` — honored during the 90-day dual-key overlap. |
 | Agent signer keys | Dual-key: `cosign.pub` (current) and `cosign.next.pub` (next), 30-day rotation window. |
 | Provider keys | Update the `wp-{workspace}-{provider}` Secret (§3.4). |
 | Fleet signing key | Consumed from the `signingKey.secretName` Secret; no managed rotation flow exists — plan a Secret update + rollout window. |
 | mTLS leaf/client-CA certs | No managed rotation flow is documented; distribute new bundles per §5.1 and roll the referencing Secrets. |
+| Operator webhook CA (`<release>-webhook-cert`) | The Secret is the source of truth — upgrades **reuse** the stored pair (no admission gap). Deliberate rotation: delete the Secret, then `helm upgrade`. |
 
 Anything not in this table has no documented rotation procedure —
 treat rotation as a manual Secret-management exercise.
