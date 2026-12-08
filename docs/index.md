@@ -25,12 +25,12 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 Short clips from a live deployment — a real install, a real agent cluster, the real console (each ~18–40s, no audio):
 
 <p>
-  <video controls width="48%" src="clips/installation.mp4"></video>
-  <video controls width="48%" src="clips/agent-setup.mp4"></video>
+  <video controls width="48%" src="clips/installation.mp4?v=20261208"></video>
+  <video controls width="48%" src="clips/agent-setup.mp4?v=20261208"></video>
 </p>
 <p>
-  <video controls width="48%" src="clips/console-access.mp4"></video>
-  <video controls width="48%" src="clips/agents-observability.mp4"></video>
+  <video controls width="48%" src="clips/console-access.mp4?v=20261208"></video>
+  <video controls width="48%" src="clips/agents-observability.mp4?v=20261208"></video>
 </p>
 
 1. **Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green.
