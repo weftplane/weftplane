@@ -18,6 +18,15 @@ Every stage of the agent lifecycle maps to a dedicated component:
 
 Four traffic paths cover the platform (full detail in [docs/design/design-platform.md §6](docs/design/design-platform.md) and the [Architecture page](https://weftplane.github.io/weftplane/architecture/)): Console/`wftctl` → Core (control), CR write → Operator + Gate (reconcile), agent pods → Gateway → providers (data), and Weft Agent → Core's agent hub (port 9443) over a single outbound TLS connection per workload cluster (cluster). Workload clusters are egress-only — nothing in them exposes an inbound API to the management plane.
 
+## See it in action
+
+Short clips from a live deployment — a real install, a real agent cluster, the real console. Click a thumbnail to watch (each 30–60s, no audio):
+
+| | |
+|---|---|
+| [![Installation — Helm OCI installs to 10/10 releases](docs/clips/thumbs/installation.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/installation.mp4)<br>**Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green | [![Agent setup — registration to connected](docs/clips/thumbs/agent-setup.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/agent-setup.mp4)<br>**Agent setup** — register a workload cluster, stage its bootstrap token, watch the control stream connect |
+| [![Console access — bootstrap-token pickup to dashboard](docs/clips/thumbs/console-access.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/console-access.mp4)<br>**Console access** — bootstrap-token pickup login and the Overview dashboard | [![Agents and observability — policies, audit, traces](docs/clips/thumbs/agents-observability.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/agents-observability.mp4)<br>**Agents & observability** — deployments, policy packs, Lens traces, and the hash-chained audit |
+
 ## Repository map
 
 | Repository | Role |
@@ -32,7 +41,7 @@ Four traffic paths cover the platform (full detail in [docs/design/design-platfo
 | [weftplane-lens](https://github.com/weftplane/weftplane-lens) | Observability & cost — OTel ingest, token/cost metering, eval scorecards, query API |
 | [weftplane-console](https://github.com/weftplane/weftplane-console) | Management web UI — catalog, deployment dashboard, policy editor, approvals inbox, cost dashboards |
 
-Studio (the agent authoring studio) is in active development and **not released** — it has no public repository yet.
+Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs, grading) — is public: [weftplane-studio](https://github.com/weftplane/weftplane-studio) (v1.0.0).
 
 ## Installation
 
@@ -157,7 +166,6 @@ Known gaps, stated so you can plan around them (full list in [docs/administratio
 - The `AgentWorkflow` CRD is registered but the workflow engine is not implemented.
 - Lens stores telemetry in Postgres; a columnar store is a design-direction item.
 - Validated on kind (dev profile) and on a production-grade air-gapped RKE2 cluster with durable PVC-backed datastores — the N-2 Kubernetes window remains the supported claim.
-- Studio is not released.
 
 ## License
 

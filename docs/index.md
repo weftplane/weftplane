@@ -18,7 +18,25 @@ Every stage of the agent lifecycle maps to a dedicated component:
 
 Workload clusters are **egress-only**: a lightweight Weft Agent in each workload cluster holds a single outbound TLS connection to Core's agent hub (port 9443) — nothing in a workload cluster exposes an inbound API to the management plane.
 
-Studio (the agent authoring studio) is a platform component that is not publicly released.
+Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs, grading) — is public: [weftplane-studio](https://github.com/weftplane/weftplane-studio).
+
+## See it in action
+
+Short clips from a live deployment — a real install, a real agent cluster, the real console (each 30–60s, no audio):
+
+<p>
+  <video controls width="48%" src="clips/installation.mp4"></video>
+  <video controls width="48%" src="clips/agent-setup.mp4"></video>
+</p>
+<p>
+  <video controls width="48%" src="clips/console-access.mp4"></video>
+  <video controls width="48%" src="clips/agents-observability.mp4"></video>
+</p>
+
+1. **Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green.
+2. **Agent setup** — register a workload cluster, stage its bootstrap token, watch the control stream connect.
+3. **Console access** — bootstrap-token pickup login and the Overview dashboard.
+4. **Agents & observability** — deployments, policy packs, Lens traces, and the hash-chained audit.
 
 ## Where to start
 

@@ -912,7 +912,6 @@ Stated plainly, so you can plan around them:
   Agent signer keys), but there is no published verification story for
   the released GHCR images/charts themselves — do not claim
   supply-chain verification of your install source.
-- **Studio is not released.**
 - **The AgentWorkflow CRD is registered but the workflow engine is
   not implemented.** The kind ships; nothing reconciles it into
   executions.
