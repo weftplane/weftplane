@@ -22,7 +22,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ## See it in action
 
-Short clips from a live deployment — a real install, a real agent cluster, the real console (each 30–60s, no audio):
+Short clips from a live deployment — a real install, a real agent cluster, the real console (each ~18–40s, no audio):
 
 <p>
   <video controls width="48%" src="clips/installation.mp4"></video>

@@ -20,7 +20,7 @@ Four traffic paths cover the platform (full detail in [docs/design/design-platfo
 
 ## See it in action
 
-Short clips from a live deployment — a real install, a real agent cluster, the real console (each 30–60s, no audio):
+Short clips from a live deployment — a real install, a real agent cluster, the real console (each ~18–40s, no audio):
 
 https://github.com/user-attachments/assets/4cf125f6-fae6-4595-8102-7b546264711d
 
@@ -30,11 +30,11 @@ https://github.com/user-attachments/assets/22633f50-a1da-450a-a78b-b47ea9609771
 
 **Agent setup** — register a workload cluster, stage its bootstrap token, watch the control stream connect.
 
-https://github.com/user-attachments/assets/aab95782-6f06-4ddf-be72-7ff690dede8d
+https://github.com/user-attachments/assets/a2c3f97b-3796-4ace-860a-bfbfc10d8c63
 
 **Console access** — bootstrap-token pickup login and the Overview dashboard.
 
-https://github.com/user-attachments/assets/6fe3b360-6245-452f-ab11-5ced64a9e34e
+https://github.com/user-attachments/assets/db625b6a-77eb-4c13-b98a-dac49a0a97f2
 
 **Agents & observability** — deployments, policy packs, Lens traces, and the hash-chained audit.
 
