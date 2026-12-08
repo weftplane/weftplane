@@ -20,12 +20,23 @@ Four traffic paths cover the platform (full detail in [docs/design/design-platfo
 
 ## See it in action
 
-Short clips from a live deployment — a real install, a real agent cluster, the real console. Click a thumbnail to watch (each 30–60s, no audio):
+Short clips from a live deployment — a real install, a real agent cluster, the real console (each 30–60s, no audio):
 
-| | |
-|---|---|
-| [![Installation — Helm OCI installs to 10/10 releases](docs/clips/thumbs/installation.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/installation.mp4)<br>**Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green | [![Agent setup — registration to connected](docs/clips/thumbs/agent-setup.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/agent-setup.mp4)<br>**Agent setup** — register a workload cluster, stage its bootstrap token, watch the control stream connect |
-| [![Console access — bootstrap-token pickup to dashboard](docs/clips/thumbs/console-access.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/console-access.mp4)<br>**Console access** — bootstrap-token pickup login and the Overview dashboard | [![Agents and observability — policies, audit, traces](docs/clips/thumbs/agents-observability.png)](https://github.com/weftplane/weftplane/blob/main/docs/clips/agents-observability.mp4)<br>**Agents & observability** — deployments, policy packs, Lens traces, and the hash-chained audit |
+https://github.com/user-attachments/assets/4cf125f6-fae6-4595-8102-7b546264711d
+
+**Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green.
+
+https://github.com/user-attachments/assets/22633f50-a1da-450a-a78b-b47ea9609771
+
+**Agent setup** — register a workload cluster, stage its bootstrap token, watch the control stream connect.
+
+https://github.com/user-attachments/assets/aab95782-6f06-4ddf-be72-7ff690dede8d
+
+**Console access** — bootstrap-token pickup login and the Overview dashboard.
+
+https://github.com/user-attachments/assets/6fe3b360-6245-452f-ab11-5ced64a9e34e
+
+**Agents & observability** — deployments, policy packs, Lens traces, and the hash-chained audit.
 
 ## Repository map
 
