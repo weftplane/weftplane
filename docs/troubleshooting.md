@@ -332,6 +332,11 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     diagnostic; `-i` because the local backend is plain HTTP; the host
     carries no scheme) and the signature verifies (`cosign verify --key
     cosign.pub --allow-insecure-registry <ref>@<digest>`).
+  - **Publish record (v1.0.x):** if the release is `PolicyBlocked`,
+    check whether its digest has a Registry publish record. On v1.0.x
+    there is no supported way to create one (see the publish limitation
+    in [Installation §10](installation.md#10-smoke-checks)), so parking
+    is fail-closed by design — not a misconfiguration.
 
 ### Core logs it rejects Gate's serving cert (`policyEnforced=false`)
 

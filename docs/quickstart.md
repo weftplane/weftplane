@@ -258,15 +258,16 @@ wftctl get agents          # the release list (there is no `get releases`)
 curl localhost:8081/healthz   # after kubectl -n weftplane port-forward svc/weftplane-core 8081:8081
 ```
 
-Then prove the loop with a **real artifact** — push a small image to
-your OCI backend, capture its digest, and (if your policy packs include
-a signature rule) sign it with the Gate keyring's private half, and
-apply a minimal `AgentDefinition` + `AgentRelease`
-(`spec.instructions` is an object; the digest rides both
-`spec.artifact` and the `annotations.weftplane.io/digest` annotation).
-The full copy-pasteable flow is
-[Installation §10](installation.md#10-smoke-checks); Gate stamps
-`PolicyCompliant` and `wftctl get agents` shows the release; rendering
+Then prove the loop with a **pinless-inline `AgentDefinition`** — no
+artifact reference — which Gate exempts from the digest/publish
+baseline: the apply is admitted by the operator's validating webhook,
+Gate stamps `PolicyCompliant=True` on the CR status — prove it with
+`kubectl -n wp-demo get agentdefinition smoke-inline -o yaml`. Note that
+`wftctl get agents` lists releases, so a definition-only smoke adds no
+row there. Artifact-bearing releases cannot reach
+`PolicyCompliant` on v1.0.x — publish orchestration is not implemented;
+see the limitation box in
+[Installation §10](installation.md#10-smoke-checks). Rendering
 into a runtime object additionally needs an Operator adapter enabled
 (Administration §4.5) — with none, the release's `SyncFailed` condition
 carries `AdapterMissing` while listing and stamping still work. A

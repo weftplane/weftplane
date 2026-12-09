@@ -31,19 +31,29 @@ only unauthenticated credential: redeem it once at
 `{"token":"<wfp_boot_…>","client":"cli"}` and export the returned
 `accessToken` (short-lived; the redemption burns the single-use token,
 so use it for REST calls or `wftctl login --bootstrap-token`, not
-both). For durable automation, mint an API token for a platform-admin
-service account (below) and export that instead. `wftctl`'s interactive
-session JWT is keyring-wrapped and cannot be pasted as a bearer token.
+both). Service accounts cannot hold `admin` or `approver` (human-only
+roles), so there is no durable platform-admin service-account token —
+platform-admin operations use a human session or the bootstrap-redeemed
+access token. Durable automation uses a workspace-scoped service account
+bound `publisher` (below). `wftctl`'s interactive session JWT is
+keyring-wrapped and cannot be pasted as a bearer token.
 
 ```sh
-curl -X POST https://<core-address>/v1/service_accounts \
+# 1. Create the service account — workspace is in the path, not the body.
+curl -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts \
   -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name":"<sa-name>","workspace":"<workspace>"}'
+  -d '{"name":"<sa-name>"}'
+
+# 2. Mint its API token (default expiry 90 days, max 365).
+curl -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts/<sa-uuid>/tokens \
+  -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"<token-name>"}'
+# -> {"token":"wfp_…", ...} — shown once, never re-emitted; store 0600.
 ```
 
 The create response carries the account's **UUID** — keep it; role bindings
-want the UUID, not the name. Mint the token the same way (`token.create` is
-what lands in the audit log) and store it `0600`. `wftctl login` sessions
+want the UUID, not the name. Bind it to a role (§1.2) before minting;
+`token.create` is what lands in the audit log. `wftctl login` sessions
 are separate: `wftctl` persists a wrapped credential in your OS keyring and
 refreshes its short-lived access JWT (15–60 min) automatically — never paste
 the raw keyring value as a bearer token (it is wrapped; see

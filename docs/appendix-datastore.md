@@ -263,5 +263,7 @@ The Registry chart then points at it:
 --set backend.existingSecret=registry-backend
 ```
 
-This backend is also the push target for the smoke-test artifact in
-[Installation §10](installation.md#10-smoke-checks).
+This backend is the OCI source Gate resolves pulls from
+(`roots.ociBackend`, Installation §6.2); artifact publishing is not
+implemented on v1.0.x (see the limitation box in
+[Installation §10](installation.md#10-smoke-checks)).

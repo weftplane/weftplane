@@ -422,11 +422,15 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
   (installed separately, e.g. via the kagent CLI).
 - **Runtime adapters.** The release controller needs an adapter; with
   none enabled (the default) every AgentRelease fails closed with
-  `AdapterMissing`. Enable `adapters.kagent.enabled=true` (plus
+  `AdapterMissing`. Enable `adapters.kagent.enabled=true` for
+  kagent-backed runtimes — the render additionally **requires**
+  `adapters.customAgent.runtimeImage` digest-pinned (`name@sha256:<64
+  hex>`; the default Harness's `workload.image` is that same pin) and a
+  non-empty `adapters.kagent.harness.workloadCommand`; set
   `adapters.kagent.gatewayEndpoint=<gateway endpoint>` for
-  `provider: Gateway` profiles, and `adapters.kagent.workerPool.*`
-  digest-pinned) for kagent-backed runtimes; admission, stamping, and
-  listing work without one.
+  `provider: Gateway` profiles (`workerPool.workerImage` is already
+  digest-pinned by default). Admission, stamping, and listing work
+  without an adapter.
 - `watchNamespaces` empty (default) means cluster-scoped. Setting it
   switches to namespaced RBAC, and the list **must** include the
   release namespace or the render fails.
@@ -684,7 +688,10 @@ helm install studio oci://ghcr.io/weftplane/weftplane-studio \
   grants on that schema only. Issue a login role afterward:
   `CREATE ROLE studio_login LOGIN PASSWORD '<from your secret manager>'; GRANT studio TO studio_login;`
 - `core.servicePrincipal.existingSecret` (key `credential`) carries the
-  `sa/studio` credential for Core/Gateway calls. The ServiceAccount has
+  `sa/studio` credential for Core/Gateway calls — a **Core-issued API
+  token** for a service account bound in the workspace (mint it via the
+  REST flow in [Installation §5](installation.md#5-secrets-to-stage-before-install);
+  there is no register-with-Core API). The ServiceAccount has
   `automountServiceAccountToken: false` and the chart renders **no
   RBAC rules** — Studio issues no API-server calls.
 - `gateway.url` enables the token exchange + infer surfaces (unset =
@@ -1098,6 +1105,17 @@ behaviors below are implemented defaults, not bugs to work around.
 | Lens 9443 closed | `queryTokens`/`cursorKey` not configured |
 | Lens OTLP ingest closed | `otlpBindings` not configured (usage ingest unaffected) |
 | Gateway loses budgets/metering on restart | `postgres.host` unset — outbox is in-memory (§3.2) |
+
+### 7.6 Artifact publishing (v1.0.x limitation)
+
+Artifact-bearing AgentReleases cannot reach `PolicyCompliant` on v1.0.x:
+`wftctl publish` targets Core publish orchestration that Core v1.0.x does
+not implement (verified through v1.0.3; 404), the Registry's push plan is host-less while the CLI
+requires a host-qualified ref, and no push credentials are issued — so no
+Registry publish record can be created. Gate's baseline
+`publish-committed` rule therefore denies such releases by design; use
+pinless-inline definitions until publish ships
+([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
 
 ## 8. Limitations
 

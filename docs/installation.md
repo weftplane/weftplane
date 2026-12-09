@@ -19,9 +19,10 @@ cross-referenced deep reference is [Administration](administration.md).
   for its durable usage outbox). A complete reference deployment
   (TLS-enabled StatefulSet, role SQL, self-hosted OCI backend) is in
   [the appendix](appendix-datastore.md).
-- **`cosign`** (v2+) — the smoke check in §10 signs the test artifact;
-  Gate records the verification result, and a policy pack with a
-  signature rule denies unsigned artifacts (Configuration §4.1–4.2).
+- **`cosign`** (v2+) — generates the Gate `roots` keyring and the Fleet
+  signing key in §5. It is not used by the §10 smoke path on v1.0.x —
+  artifact publishing is not implemented (see the limitation box in
+  §10).
 - **`wftctl` 1.0.2** — from the
   [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2)
   (per-platform archives with `checksums.txt`; or `go install
@@ -220,7 +221,7 @@ current OpenSSL (3.x/4.x) alike. Two rules:
 openssl ecparam -name prime256v1 -genkey -noout -out signing.pem
 # -noout drops the EC PARAMETERS preamble: the Secret's `pem` value must
 # start with the EC PRIVATE KEY block, or the server-side parse fails.
-openssl pkey -pubout -outform DER < signing.pem | openssl sha256 | awk '{print $NF}' | cut -c1-12
+openssl pkey -pubout -outform DER < signing.pem | openssl sha256 | awk '{print $NF}' | cut -c1-12 > kid.txt
 ```
 
 Derive `kid` from the public key (first 12 hex chars of the SHA-256 of
@@ -338,9 +339,9 @@ shared ingest-token Secret. At minimum, stage per component:
   refuses eval/audit/approval traffic on 9443), Gate→Core client keypair
   (CN `sa/gate`), Core's client-CA bundle, database DSN, and — for
   signature-verification policy rules, only if your packs include one
-  (Configuration §4.1–4.2; the §10 smoke signs the artifact so such a
-  rule can evaluate) — the **`roots` trust material**: a cosign keyring
-  Secret
+  (Configuration §4.1–4.2; on v1.0.x no artifact-bearing release can
+  pass the baseline publish rule — see §10) — the **`roots` trust
+  material**: a cosign keyring Secret
   (`keyring.pem`) and an OCI-credentials Secret (keys `username`,
   `password`) for Gate's own pulls from your OCI backend.
 
@@ -399,7 +400,7 @@ shared ingest-token Secret. At minimum, stage per component:
   ```
 
   The same keypair's public half is `gate-roots`' `keyring.pem` — Fleet
-  signs, Gate verifies (§10).
+  signs, Gate verifies.
 - **Lens** — database DSN; `queryTokens` and `cursorKey` values (the
   9443 query listener never opens without both).
 
@@ -447,7 +448,12 @@ shared ingest-token Secret. At minimum, stage per component:
     --from-literal=lens-query-token='<query-token>'
   ```
 - **Studio** — database DSN, TLS secret (`tls.crt`, `tls.key`), and the
-  `sa/studio` service-principal credential (key `credential`).
+  `sa/studio` service-principal credential (key `credential`). The
+  credential is a **Core-issued API token** (`wfp_…` prefix) for a
+  service account bound in the workspace — there is **no
+  register-with-Core API**, so a locally generated random value is
+  useless. Mint it with the REST calls below (CLI v1.0.2 has no `iam`
+  commands); `jq` extracts the `id` and `token` fields.
 
   ```sh
   openssl ecparam -name prime256v1 -genkey -noout -out studio.key
@@ -458,12 +464,34 @@ shared ingest-token Secret. At minimum, stage per component:
     --from-file=tls.crt=studio.crt --from-file=tls.key=studio.key
   kubectl -n weftplane create secret generic studio-db \
     --from-literal=url='postgres://wp_studio:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
-  # sa/studio service-principal credential — mint once, register it with Core
-  # (Studio runs in its not-configured posture until Core knows it)
-  printf '%s' "$(openssl rand -hex 24)" > studio-credential.txt
+
+  # 1. Create the Studio service account (the response carries its id).
+  SA_ID=$(curl -s -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts \
+    -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"name":"studio"}' | jq -r .id)
+
+  # 2. Bind it: publisher covers workspace.read, project.read, artifact.read,
+  #    artifact.publish, release.read, events.read, logs.read — enough for
+  #    Studio's /v1/artifacts, /v1/resolve, /v1/whoami. An SA cannot hold
+  #    admin or approver.
+  curl -X POST https://<core-address>/v1/workspaces/<workspace>/role_bindings \
+    -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"scope":"workspace","role":{"name":"publisher"},"subject":{"type":"service_account","id":"'"$SA_ID"'"}}'
+
+  # 3. Mint the API token (default TTL 90 days, max 365; optional expiresAt).
+  STUDIO_TOKEN=$(curl -s -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts/$SA_ID/tokens \
+    -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"name":"studio"}' | jq -r .token)
+
+  # 4. Stage it: key `credential`, rendered as a secretKeyRef env var.
   kubectl -n weftplane create secret generic studio-principal \
-    --from-file=credential=studio-credential.txt
+    --from-literal=credential="$STUDIO_TOKEN"
   ```
+
+  Point the chart at it with
+  `core.servicePrincipal.existingSecret=studio-principal` (key
+  `credential`, §6.9). Never echo `$STUDIO_TOKEN`; it is a live
+  credential.
 - **Agent** — bootstrap-token Secret and the platform-CA ConfigMap (both
   created by cluster registration, §8), plus a PVC-backed StorageClass
   for its credential.
@@ -609,7 +637,7 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
 | `webhook.namespaceExclude` | `weftplane-system` | Also excludes the release namespace (deadlock avoidance) |
 | `policy.source` | `none` | `gate` for full-platform installs |
 | `adapters.customAgent.enabled` | `false` | Requires `pullerImage` + `runtimeImage` **digest-pinned** — fail-fast otherwise |
-| `adapters.kagent.enabled` | `false` | Substrate is an external prerequisite (installed via the kagent CLI) |
+| `adapters.kagent.enabled` | `false` | Substrate is an external prerequisite (installed via the kagent CLI). Enabling it also **requires** `adapters.customAgent.runtimeImage` digest-pinned (the shared runtime pin; the default Harness reuses it) and a non-empty `adapters.kagent.harness.workloadCommand` — the render fails otherwise |
 | `sandbox.enabled` | `false` | Cluster-scoped only; needs the shared runtime pin + `gatewayEndpoint` |
 | `watchNamespaces` | `[]` | Empty = cluster-scoped; if set it **must** include the release namespace |
 | `crdUpgrade.enabled` | `true` | Pre-upgrade CRD schema-diff gate (refuses removing/re-typed fields) |
@@ -1038,93 +1066,116 @@ curl localhost:8081/healthz                   # after port-forward svc/weftplane
 curl -H "Authorization: Bearer $WFTCTL_TOKEN" https://<core-address>/v1/clusters
 ```
 
-Then prove the control loop end-to-end with a **real, signed artifact**.
-A placeholder digest can never pass — the baseline denies an artifact
-the registry has no publish record for, and any pack's signature rules
-deny unevaluated — and the release parks `PolicyBlocked` forever
-([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
+Then prove the control loop end-to-end. On v1.0.x there is **no
+supported artifact-publish path** (see the limitation box below), so the
+end-to-end proof is a **pinless-inline** `AgentDefinition` — no
+`spec.release` and no artifact reference — which Gate exempts from the
+digest/publish baseline (the digestless exemption for pinless-inline
+definitions).
 
-**1. Push a real artifact to your OCI backend and capture its digest.**
-The `AgentRelease` grammar forbids a port inside `repository`, and Gate
-resolves the actual pull through `roots.ociBackend` (§6.2) — the
-backend URL carries the port there. The appendix's
-[distribution backend](appendix-datastore.md) is reachable locally via a
-port-forward, and Docker talks plain HTTP to `localhost` registries by
-default:
+**1. The success path: a pinless-inline definition.** The apply is the
+admission leg — the Operator's validating webhook evaluates it; Gate's
+condition writer then stamps the CR status.
 
 ```sh
-kubectl -n weftplane-infra port-forward svc/weftplane-oci-backend 5000:5000 &
-mkdir -p smoke-img && cd smoke-img
-printf 'smoke\n' > pass
-printf 'FROM scratch\nCOPY pass /\n' > Dockerfile
-printf '%s' '<backend-password>' | docker login localhost:5000 -u registry-user --password-stdin
-docker build -t localhost:5000/smoke-agent:v0.1.0 .
-docker push localhost:5000/smoke-agent:v0.1.0
-DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5000/smoke-agent:v0.1.0 | cut -d@ -f2)
-echo "$DIGEST"   # sha256:<64 hex>
+kubectl create namespace wp-demo
 ```
-
-**2. Sign it** with the private half of the §5 keyring (Gate records the
-digest's verification result against `roots.keyringFile`; the baseline
-pass does not require a signature — a policy pack with a signature rule
-does; `--allow-insecure-registry` matches the plain-HTTP backend):
-
-```sh
-COSIGN_PASSWORD='' cosign sign -y --key ../cosign.key \
-  --allow-insecure-registry "localhost:5000/smoke-agent@${DIGEST}"
-# ../cosign.key: the §5 keypair — adjust to where you generated it
-```
-
-`COSIGN_PASSWORD=''` keeps the smoke keypair passphrase-free for
-convenience; production keys should be passphrase-protected and the
-passphrase delivered via the secret store, never argv.
-
-**3. Apply the definition and the release.** `spec.instructions` is an
-**object** — exactly one of `inline`, `artifactRef`, or `configMapRef`;
-a bare string is rejected. The digest appears **twice** and both are
-admission-enforced: `spec.artifact.digest` (pattern
-`^sha256:[0-9a-f]{64}$`) and the `annotations.weftplane.io/digest`
-annotation, which must carry the same value.
 
 ```yaml
 apiVersion: agents.weftplane.io/v1alpha1
 kind: AgentDefinition
 metadata:
-  name: smoke-agent
-  namespace: default
+  name: smoke-inline
+  namespace: wp-demo
 spec:
   instructions:
     inline: "You are a smoke-test agent. Reply with a single word: pong."
   modelProfile:
     provider: Gateway
     model: <model-name>
----
+```
+
+```sh
+kubectl apply -f smoke-inline.yaml
+kubectl -n wp-demo get agentdefinition smoke-inline -o yaml
+```
+
+The status excerpt proving the Gate decision:
+
+```yaml
+status:
+  conditions:
+    - type: PolicyCompliant
+      status: "True"
+      # reason, message, lastTransitionTime omitted
+```
+
+`PolicyCompliant=True` on a digestless, pinless inline definition proves
+the operator → Gate chain end-to-end: admission ran, policy evaluated,
+and the decision landed on the resource. Rendering it into a runtime
+object still needs an adapter enabled on the Operator — with none (the
+default) the `SyncFailed` condition carries `AdapterMissing`, while
+admission and stamping still work (Administration §4.5).
+
+**2. The fail-closed path: an artifact-bearing release with no publish
+record.** Generate a syntactically valid digest that the Registry has
+never published, then apply a release that references it. The digest
+appears **twice** and both are admission-enforced: `spec.artifact.digest`
+(pattern `^sha256:[0-9a-f]{64}$`) and the
+`annotations.weftplane.io/digest` annotation, which must carry the same
+value. The `AgentRelease` grammar forbids a port inside `repository`.
+
+```sh
+DIGEST="sha256:$(openssl rand -hex 32)"   # valid shape, no publish record
+echo "$DIGEST"   # paste into both places below
+```
+
+```yaml
 apiVersion: agents.weftplane.io/v1alpha1
 kind: AgentRelease
 metadata:
-  name: smoke-agent
-  namespace: default
+  name: smoke-release
+  namespace: wp-demo
   annotations:
-    annotations.weftplane.io/digest: "sha256:<64-hex-digest>"
+    annotations.weftplane.io/digest: "<digest-from-DIGEST>"
 spec:
   definitionRef:
-    name: smoke-agent
+    name: smoke-inline
   artifact:
-    repository: weftplane-oci-backend.weftplane-infra.svc.cluster.local/smoke-agent
-    digest: "sha256:<64-hex-digest>"
+    repository: <registry-host>/smoke-agent
+    digest: "<digest-from-DIGEST>"
     version: "0.1.0"
 ```
 
-The Operator admits the release and reports its status; Gate evaluates
-and stamps `PolicyCompliant` on the CR status, and the release appears
-in `wftctl get agents`. Rendering the release into a runtime object
-needs an adapter enabled on the Operator — with none (the default) its
-`SyncFailed` condition carries `AdapterMissing`, while admission,
-stamping, and listing still work (Administration §4.5). Until the stamp
-lands, the release sits at `PolicyBlocked` — "waiting for a policy gate
-decision (PolicyCompliant absent)" — which is the
-[Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)
-checklist, not a hang.
+```sh
+kubectl apply -f smoke-release.yaml
+# Error from server: admission webhook denied the request:
+# policy denied: gate.baseline.publish-committed
+```
+
+Gate's baseline `publish-committed` rule denies an artifact whose digest
+has no Registry publish record. **This refusal is correct fail-closed
+behaviour, not a bug.** If the webhook is not yet live, the Operator
+admits the release and Gate parks it `PolicyBlocked` instead — the same
+outcome ([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
+
+> **Known limitation on v1.0.x**
+>
+> `wftctl publish` targets Core's publish orchestration
+> (`POST /v1/workspaces/{ws}/publishes`, design-core.md §6.3), which is
+> not implemented in Core v1.0.x (verified through v1.0.3) — the command
+> fails with a 404 before a
+> session exists. The Registry's push plan names a host-less repository
+> while the CLI requires a host-qualified ref, and the Registry issues no
+> push credentials. A direct docker push creates blobs but no publish
+> record. The Registry also requires a workspace→backend mapping row in
+> `registry.workspace_backends` keyed by the Core workspace UUID, and
+> v1.0.x ships neither an API to create it (`UpsertWorkspace` has no
+> caller) nor a chart seed — a publish attempt otherwise fails
+> `422 "no backend mapping for workspace"`. Therefore artifact-bearing
+> AgentReleases cannot reach
+> `PolicyCompliant` until publish orchestration ships; plan agent
+> rollouts around pinless-inline definitions in the meantime.
 
 Anything else refusing to boot is almost certainly in
 [Troubleshooting](troubleshooting.md).
