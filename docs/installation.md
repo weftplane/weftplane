@@ -19,8 +19,9 @@ cross-referenced deep reference is [Administration](administration.md).
   for its durable usage outbox). A complete reference deployment
   (TLS-enabled StatefulSet, role SQL, self-hosted OCI backend) is in
   [the appendix](appendix-datastore.md).
-- **`cosign`** (v2+) — the smoke check in §10 signs the test artifact,
-  and Gate verifies signatures against its configured roots.
+- **`cosign`** (v2+) — the smoke check in §10 signs the test artifact;
+  Gate records the verification result, and a policy pack with a
+  signature rule denies unsigned artifacts (Configuration §4.1–4.2).
 - **`wftctl` 1.0.2** — from the
   [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2)
   (per-platform archives with `checksums.txt`; or `go install
@@ -174,12 +175,14 @@ kubectl create namespace weftplane
 kubectl create namespace weftplane-system
 ```
 
-Skipping this fails the very first install with
-`namespaces "weftplane-system" not found` — and because the failed
-release name stays registered, the immediate re-install is rejected with
+Skipping this fails the first chart that renders namespaced RBAC into
+`weftplane-system` — Gate (§6.2), whose sandboxruns Role lands there by
+default — with `namespaces "weftplane-system" not found` — and because
+the failed release name stays registered, the immediate re-install is
+rejected with
 `cannot reuse a name, still in use`. Recover with
 `helm uninstall <release> -n weftplane` before re-installing
-([Troubleshooting §1](troubleshooting.md#the-very-first-install-fails-namespaces-weftplane-system-not-found)).
+([Troubleshooting §1](troubleshooting.md#the-first-chart-that-renders-into-weftplane-system-fails-namespaces-weftplane-system-not-found)).
 
 Install in dependency order — **Registry → Gate → Operator (CRDs first) →
 Core → Fleet → Lens → Gateway → Console → Studio**, then the Agent on each
@@ -334,8 +337,10 @@ shared ingest-token Secret. At minimum, stage per component:
 - **Gate** — serving TLS secret **with a client-CA key** (without it Gate
   refuses eval/audit/approval traffic on 9443), Gate→Core client keypair
   (CN `sa/gate`), Core's client-CA bundle, database DSN, and — for
-  signature-verification policy rules (the §10 smoke check depends on
-  one) — the **`roots` trust material**: a cosign keyring Secret
+  signature-verification policy rules, only if your packs include one
+  (Configuration §4.1–4.2; the §10 smoke signs the artifact so such a
+  rule can evaluate) — the **`roots` trust material**: a cosign keyring
+  Secret
   (`keyring.pem`) and an OCI-credentials Secret (keys `username`,
   `password`) for Gate's own pulls from your OCI backend.
 
@@ -466,7 +471,10 @@ shared ingest-token Secret. At minimum, stage per component:
 ### Token material: `wfp_boot_` and no trailing newline
 
 Two rules for any token **you** stage (bootstrap/admin tokens; cluster
-registration tokens arrive pre-minted and only need faithful staging):
+registration tokens arrive pre-minted and only need faithful staging).
+Pre-minted agent-bootstrap tokens carry the `wfp_abt_` prefix — stage
+them verbatim; rule 1 below applies to tokens **you** mint
+(admin/bootstrap):
 
 1. **The prefix is mandatory.** Core prefix-checks the raw submitted
    token before hashing: a staged token must start with `wfp_boot_`
@@ -573,7 +581,7 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
 | `apiserverPodPorts` | `[6443]` | Post-DNAT apiserver pod port — keep the default on DNAT CNIs |
 | `conditionWriter.enabled` | `true` | Stamps `PolicyCompliant` on CR status |
 | `conditionWriter.clusterScoped` | `false` | **Set `true` for full-platform installs.** The default renders the condition-writer ClusterRole with **no binding** (`namespaces=[]`), and no static per-namespace list can name the operator-materialized `wp-sbx-*` namespaces — releases then park `PolicyBlocked` forever. Cluster-scoped binds one ClusterRoleBinding; the role's verbs are minimal (get on the three kinds, writes on status subresources only) |
-| `roots.existingSecret` / `.keyringFile` | `""` | Cosign keyring mounted at `/etc/weftplane-gate/roots`; without it signature rules **deny unevaluated** (§10's smoke release never stamps) |
+| `roots.existingSecret` / `.keyringFile` | `""` | Cosign keyring mounted at `/etc/weftplane-gate/roots`; without it signature rules **deny unevaluated** (a smoke release under a pack with a signature rule never stamps) |
 | `roots.ociBackend` / `.ociCredentialsSecret` | `""` | The OCI backend Gate pulls signatures/blobs from (keys `username`, `password`) — your distribution backend ([Appendix](appendix-datastore.md)) or mirror |
 
 **Verify:**
@@ -756,6 +764,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --set lens.ingestNamespace=weftplane \
   --set lens.ingestPort=4318 \
   --set 'networkPolicy.gateCoreEgressNamespaces[0]=weftplane' \
+  --set 'networkPolicy.studioIngressNamespaces[0]=weftplane' \
   --set clusterName=<this-clusters-name> \
   --set leaseKeys.secretName=gateway-lease-keys
 ```
@@ -772,6 +781,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
 | `lens.ingestURL` | `""` | **Full path** including `/v1/ingest/usage` |
 | `keysNamespace` | `weftplane-keys` | Where `wp-{workspace}-{provider}` provider-key Secrets live |
 | `networkPolicy.gateCoreEgressNamespaces` | `[weftplane-system]` | Namespaces the gateway may reach Gate/Core on :9443. **A co-located install (everything in `weftplane`) must set this to `weftplane`** — the chart cannot know where the control plane lives; left at the default, policy fetches are NetworkPolicy-denied |
+| `networkPolicy.studioIngressNamespaces` | `[]` | Studio's run/judge surfaces dial the token-auth listener (:8443) from the Studio namespace — **list it (`weftplane` here) whenever Studio `executor.enabled`/run surfaces are used**, else NetworkPolicy-denied |
 | `replicaCount` | `2` | With a PDB `minAvailable: 1` |
 | `service.type` | `ClusterIP` | Ports 8443 / 9443 / 8081 |
 
@@ -806,7 +816,7 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
 | `pickupDisabled` | `"1"` | Set `"0"` to enable the session-pickup login (bootstrap-token / demo flows) |
 | `idp.authorizeUrl` / `.tokenUrl` / `.clientId` | `""` | Authorization-code + PKCE; empty disables browser login |
 | `cookieSecure` | `"1"` | `"0"` only for plain-HTTP demos |
-| `networkPolicy.profile` | `core` | `core` = DNS + egress to `coreNamespace:corePort` only |
+| `networkPolicy.profile` | `core` | `core` = DNS + Core egress to `coreNamespace:corePort`, + Lens egress to `lens.egressNamespace:egressPort` when `lens.queryUrl` is set, + :443 any-destination when `idp.authorizeUrl` is set |
 
 **Verify:**
 
@@ -890,8 +900,9 @@ To attach a workload cluster, register it from the management plane
 **first** — the Agent needs the token and the hub CA before install:
 
 1. **Register** (Platform-admin scope). This creates the cluster and a
-   **single-use `wfp_boot_` bootstrap token in one transaction** — no
-   manual database seeding. The curl uses `$WFTCTL_TOKEN`, a
+   **single-use `wfp_abt_` agent-bootstrap token in one transaction** —
+   distinct from the first-run admin `wfp_boot_` token (§9); no manual
+   database seeding. The curl uses `$WFTCTL_TOKEN`, a
    platform-admin bearer token exported in your shell —
    [Configuration §1.1](configuration.md#11-service-accounts-and-tokens)
    shows how to obtain one.
@@ -900,7 +911,7 @@ To attach a workload cluster, register it from the management plane
    curl -X POST https://<core-address>/v1/clusters \
      -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
      -d '{"name":"<cluster-name>"}'
-   # {"id":"…","name":"<cluster-name>","status":"registered","bootstrapToken":"wfp_boot_…"}
+   # {"id":"…","name":"<cluster-name>","status":"registered","bootstrapToken":"wfp_abt_…"}
    ```
 
 2. **Stage the token** in the target namespace — key `token`, written
@@ -932,8 +943,7 @@ To attach a workload cluster, register it from the management plane
      --set hub.endpoint=<core-host>:9443 \
      --set cluster.name=<cluster-name> \
      --set networkPolicy.apiserverCidr=<apiserver-cidr> \
-     --set networkPolicy.hubCidr=<hub-cidr> \
-     --set rolebindingNamespaces={wp-prod}
+     --set networkPolicy.hubCidr=<hub-cidr>
    ```
 
    | Value | Default | Notes |
@@ -963,19 +973,24 @@ To attach a workload cluster, register it from the management plane
 release** — the delete routes return 404, and re-`POST`ing an existing
 cluster name returns `409`. The working paths:
 
-- **Rotate an agent's bootstrap credential**: stage a fresh `wfp_boot_`
-  token (§5) and restart Core
-  (`kubectl -n weftplane rollout restart deploy/weftplane-core`).
+- **Rotate an agent's bootstrap credential**: There is no re-issue API
+  for a registered cluster's bootstrap token — a fresh registration
+  under a **new** cluster name mints a new `wfp_abt_` token. If the
+  Agent has not yet persisted its issued credential, re-register under a
+  new name, restage the `weftplane-bootstrap` Secret, and restart the
+  Agent Deployment.
 - **Re-register**: use a **new** cluster name — the old name is taken
   until its record is gone.
 - **Decommission**: remove the cluster's record from Core's datastore
   directly (the storage backing it — a PVC in the reference deployment);
-  the record's finalizer may need to be cleared before the delete
-  completes.
+  the cluster is datastore rows (`iam.clusters` plus its
+  `iam.agent_bootstrap_tokens` rows), not a Kubernetes object — there is
+  no finalizer; delete the rows directly.
 
 The bootstrap token burns at first registration — if the Agent crashes
-before persisting its issued credential, mint a fresh token rather than
-reusing it. New receiving `wp-*` namespaces require a chart upgrade
+before persisting its issued credential, mint a fresh `wfp_abt_` token
+(re-register under a new name) rather than reusing it. New receiving
+`wp-*` namespaces require a chart upgrade
 (`rolebindingNamespaces` is install-time).
 
 One `wftctl` note for multi-cluster users: **sessions are keyed on the
@@ -1024,8 +1039,9 @@ curl -H "Authorization: Bearer $WFTCTL_TOKEN" https://<core-address>/v1/clusters
 ```
 
 Then prove the control loop end-to-end with a **real, signed artifact**.
-A placeholder digest can never verify — signature rules deny
-unevaluated — and the release parks `PolicyBlocked` forever
+A placeholder digest can never pass — the baseline denies an artifact
+the registry has no publish record for, and any pack's signature rules
+deny unevaluated — and the release parks `PolicyBlocked` forever
 ([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
 
 **1. Push a real artifact to your OCI backend and capture its digest.**
@@ -1038,7 +1054,7 @@ default:
 
 ```sh
 kubectl -n weftplane-infra port-forward svc/weftplane-oci-backend 5000:5000 &
-mkdir smoke-img && cd smoke-img
+mkdir -p smoke-img && cd smoke-img
 printf 'smoke\n' > pass
 printf 'FROM scratch\nCOPY pass /\n' > Dockerfile
 printf '%s' '<backend-password>' | docker login localhost:5000 -u registry-user --password-stdin
@@ -1048,13 +1064,15 @@ DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5000/smoke
 echo "$DIGEST"   # sha256:<64 hex>
 ```
 
-**2. Sign it** with the private half of the §5 keyring (Gate verifies
-against `roots.keyringFile`; `--allow-insecure-registry` matches the
-plain-HTTP backend):
+**2. Sign it** with the private half of the §5 keyring (Gate records the
+digest's verification result against `roots.keyringFile`; the baseline
+pass does not require a signature — a policy pack with a signature rule
+does; `--allow-insecure-registry` matches the plain-HTTP backend):
 
 ```sh
-COSIGN_PASSWORD='' cosign sign --key cosign.key \
+COSIGN_PASSWORD='' cosign sign -y --key ../cosign.key \
   --allow-insecure-registry "localhost:5000/smoke-agent@${DIGEST}"
+# ../cosign.key: the §5 keypair — adjust to where you generated it
 ```
 
 `COSIGN_PASSWORD=''` keeps the smoke keypair passphrase-free for

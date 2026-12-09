@@ -84,8 +84,9 @@ reserved surface with explainer text in this release.
 
 ### 2.1 Register a workload cluster
 
-Registration mints the cluster record and a **single-use `wfp_boot_`
-bootstrap token in one transaction**:
+Registration mints the cluster record and a **single-use `wfp_abt_`
+agent-bootstrap token in one transaction** (distinct from the admin
+`wfp_boot_` token):
 
 ```sh
 curl -X POST https://<core-address>/v1/clusters \
@@ -205,7 +206,13 @@ chart warns about).
 ### 4.1 Policy packs
 
 Gate loads policy packs from the file named by `policyPacksFile` — a JSON
-array of `{"name", "mode", "rules": [...]}`. Modes observed in practice:
+array of `{"name", "mode", "rules": [...]}`. The chart wires that value
+as the `GATE_POLICIES_FILE` env var only — it does not mount a file. To
+use packs in this release, add a ConfigMap-backed volume and mount to
+the Gate Deployment yourself (or bake the file into an image). The
+documented install is baseline-only; signature enforcement additionally
+needs such a pack plus the `roots` material (§4.2). Modes observed in
+practice:
 
 - `deny` — hard-deny matching resources.
 - `require-approval` — matching resources park until an approval is

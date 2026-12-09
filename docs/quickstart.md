@@ -91,7 +91,7 @@ password as a plain value. Write token material with `printf '%s'` —
 
 ```sh
 kubectl create namespace weftplane
-kubectl create namespace weftplane-system   # charts apply RBAC here — first-install blocker if missing
+kubectl create namespace weftplane-system   # charts render namespaced RBAC here (Gate's sandboxruns Role, Core's sandbox Role) — create it first
 
 kubectl -n weftplane create secret generic weftplane-core-db \
   --from-literal=url='postgres://wp_core:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
@@ -229,7 +229,7 @@ set `--set csp.upgradeInsecureRequests=false` — see
 ## 6. Attach a workload cluster
 
 1. Register it (Platform-admin scope) — the response carries a single-use
-   bootstrap token. The curl uses `$WFTCTL_TOKEN`, a platform-admin bearer
+   `wfp_abt_` agent-bootstrap token. The curl uses `$WFTCTL_TOKEN`, a platform-admin bearer
    token exported in your shell —
    [Configuration §1.1](configuration.md#11-service-accounts-and-tokens)
    shows how to obtain one:
@@ -258,9 +258,10 @@ wftctl get agents          # the release list (there is no `get releases`)
 curl localhost:8081/healthz   # after kubectl -n weftplane port-forward svc/weftplane-core 8081:8081
 ```
 
-Then prove the loop with a **real, signed artifact** — push a small image
-to your OCI backend, capture its digest, sign it with the Gate keyring's
-private half, and apply a minimal `AgentDefinition` + `AgentRelease`
+Then prove the loop with a **real artifact** — push a small image to
+your OCI backend, capture its digest, and (if your policy packs include
+a signature rule) sign it with the Gate keyring's private half, and
+apply a minimal `AgentDefinition` + `AgentRelease`
 (`spec.instructions` is an object; the digest rides both
 `spec.artifact` and the `annotations.weftplane.io/digest` annotation).
 The full copy-pasteable flow is

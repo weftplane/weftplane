@@ -498,8 +498,7 @@ helm install agent oci://ghcr.io/weftplane/weftplane-agent \
   --set hub.endpoint=<core-host>:9443 \
   --set cluster.name=<registered-cluster-name> \
   --set networkPolicy.apiserverCidr=<apiserver-cidr> \
-  --set networkPolicy.hubCidr=<hub-cidr> \
-  --set rolebindingNamespaces={wp-prod}
+  --set networkPolicy.hubCidr=<hub-cidr>
 ```
 
 - **`cluster.name` must be set explicitly** — make it the name you
@@ -510,7 +509,8 @@ helm install agent oci://ghcr.io/weftplane/weftplane-agent \
   fails without them) unless `networkPolicy.allowAnyEgress=true` —
   pinned egress is the default and recommended posture.
 - `rolebindingNamespaces` is an install-time requirement: it must list
-  every `wp-*` namespace that will receive delivered work. The Agent
+  every `wp-*` namespace that will receive delivered work (omit unless
+  you have additional receiving `wp-*` namespaces). The Agent
   cannot create RoleBindings at delivery time; missing namespaces
   fail with Forbidden at server-side-apply. The agent's own release
   namespace is always covered — do **not** list it there (a second
@@ -586,6 +586,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --set lens.ingestNamespace=weftplane \
   --set lens.ingestPort=4318 \
   --set 'networkPolicy.gateCoreEgressNamespaces[0]=weftplane' \
+  --set 'networkPolicy.studioIngressNamespaces[0]=weftplane' \
   --set clusterName=<this-clusters-name> \
   --set leaseKeys.secretName=gateway-lease-keys
 ```
@@ -600,6 +601,11 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   `[weftplane-system]`** — set it to `weftplane` for a co-located
   install, or the gateway cannot reach Gate/Core on :9443 and policy
   fetches fail.
+- **`networkPolicy.studioIngressNamespaces` defaults to `[]`** —
+  Studio's run/judge surfaces dial the token-auth listener (:8443) from
+  the Studio namespace; list it (`weftplane` here) whenever Studio
+  `executor.enabled`/run surfaces are used, or those calls are
+  NetworkPolicy-denied.
 - **Set `postgres.database` explicitly** — empty derives the database
   name from the username (`wp_gateway`), which does not exist →
   CrashLoop `database "wp_gateway" does not exist`.
@@ -647,8 +653,11 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
   `"0"` for plain-HTTP demos.
 - `pickupDisabled` defaults `"1"` — session pickup is off in the
   shipped posture; set `"0"` to enable the bootstrap-token login path.
-- `networkPolicy.profile` is `core` (default: DNS + egress to
-  `coreNamespace:corePort` only) or `open` (dev posture).
+- `networkPolicy.profile` is `core` (default: DNS + Core egress to
+  `coreNamespace:corePort`, plus Lens egress to
+  `lens.egressNamespace:egressPort` when `lens.queryUrl` is set, plus
+  :443 any-destination when `idp.authorizeUrl` is set) or `open` (dev
+  posture).
 
 ### 4.12 Studio (optional)
 
@@ -894,8 +903,9 @@ bootstrap path above. Verify with `wftctl whoami`.
 ### 6.3 Register a workload cluster
 
 1. From the management plane: `POST /v1/clusters` (Platform-admin
-   scope) creates the cluster and returns a **single-use bootstrap
-   token in one transaction** — no manual database seeding is needed.
+   scope) creates the cluster and returns a **single-use `wfp_abt_`
+   agent-bootstrap token in one transaction** (distinct from the admin
+   `wfp_boot_` token) — no manual database seeding is needed.
 2. Stage it in the target namespace as the Secret the Agent chart
    expects (`cluster.bootstrapSecretRef`, default `weftplane-bootstrap`,
    key `token`). **Set `cluster.name` explicitly at install** (§4.8) to
@@ -914,8 +924,9 @@ with a fresh `lastSeen` once the control stream is up. On older cores
 there is no list route; verify via the `iam.clusters` row
 (`status=connected`) and clean Fleet relay logs.
 
-Deleting or retiring the cluster in Core revokes its tokens and
-certificate immediately.
+There is no delete or retire API in this release: removing the
+cluster's rows from Core's datastore (Installation §8) takes its tokens
+and certificate out of service immediately.
 
 ### 6.4 Smoke checks
 
@@ -1003,7 +1014,8 @@ What the platform documents today:
 | Credential | Rotation story |
 |---|---|
 | Core API tokens | Mandatory expiry; default 90 days, cap 365. Issue new, let old expire (or revoke via the API). |
-| Staged bootstrap/admin tokens (`wfp_boot_…`) | Single-use by design; re-mint via a fresh cluster registration or the `bootstrap.existingSecret` GitOps path (§6.1). Restage = write the Secret with `printf '%s'` (no trailing newline) **and roll the consumer Deployment** (§7.1 rule 5). |
+| Staged admin tokens (`wfp_boot_…`) | Single-use by design; re-mint via the `bootstrap.existingSecret` GitOps path (§6.1). Restage = `printf '%s'` (no trailing newline) **and roll the consumer Deployment** (§7.1 rule 5). |
+| Agent bootstrap tokens (`wfp_abt_…`) | Single-use by design; no re-issue API — a fresh cluster registration under a new name mints a new token (§6.3, Installation §8). The issued agent credential lives on a PVC and is not rotated by token restaging. |
 | Core verification keys | Add a `CORE_VERIFY_PEM_<kid>` key to an `extraEnvSecrets` Secret; both old and new `kid`s verify during the overlap. |
 | Gateway lease keys | Write the new key to `current.pem`, move the old to `previous.pem` — honored during the 90-day dual-key overlap. |
 | Agent signer keys | Dual-key: `cosign.pub` (current) and `cosign.next.pub` (next), 30-day rotation window. |

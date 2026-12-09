@@ -117,15 +117,16 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** give every port a `name` (e.g. `http`, `tcp-postgres`) and
   re-apply.
 
-### The very first install fails: `namespaces "weftplane-system" not found`
+### The first chart that renders into `weftplane-system` fails: `namespaces "weftplane-system" not found`
 
 - **Symptom:** the first `helm install` of any chart errors with
   `namespaces "weftplane-system" not found`; the immediate retry then
   fails with `cannot reuse a name, still in use`.
-- **Cause:** the charts apply RBAC into `weftplane-system` even when the
-  release targets `weftplane` — that namespace must exist first. The
-  failed attempt still registers the release name, so the retry is
-  rejected until the failed release is removed.
+- **Cause:** Gate renders its sandboxruns Role there by default (§6.2);
+  Core renders its sandbox Role there (§6.4) — both are namespaced
+  resources that need the namespace to exist. The failed attempt still
+  registers the release name, so the retry is rejected until the failed
+  release is removed.
 - **Fix:** create both namespaces, remove the failed release, re-install:
 
   ```sh
@@ -304,10 +305,11 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   1. Gate's condition-writer has **no binding**. The chart default
      (`conditionWriter.clusterScoped=false`, `namespaces=[]`) renders
      the ClusterRole but binds it nowhere, so Gate can never stamp.
-  2. Core→Gate mTLS is broken — Core is missing its `CORE_GATE_*`
-     staging (§5 of [Installation](installation.md#5-secrets-to-stage-before-install)),
-     so Gate's log shows `TLS handshake error … bad certificate` and the
-     decision request never completes.
+  2. Core is missing its `CORE_GATE_*` staging — in-cluster,
+     `validateGateChannel` hard-errors at startup (`gate TLS material is
+     required in-cluster`) and Core crash-loops, so no decision request
+     ever arrives. If the material is present but mismatched, Gate's log
+     shows `TLS handshake error … bad certificate` instead.
   3. The artifact cannot be verified: the digest does not exist in the
      OCI backend Gate pulls from (`roots.ociBackend`), or the signature
      does not verify against `roots.keyringFile`. Signature rules deny
@@ -323,10 +325,13 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   - **Core→Gate mTLS:** the `core-spoke-clients` Secret carries
     `CORE_GATE_CLIENT_CERT`/`CORE_GATE_CLIENT_KEY`/`CORE_GATE_CA` and
     Core was rolled after staging (a Secret value change is not a
-    pod-spec change).
-  - **Artifact:** the digest exists in the backend (`crane manifest
-    <backend-url>/<repository>@<digest>`) and the signature verifies
-    (`cosign verify --key cosign.pub --insecure-registry <ref>@<digest>`).
+    pod-spec change); check `kubectl -n weftplane logs
+    deploy/weftplane-core` for the startup error.
+  - **Artifact:** the digest exists in the backend (`crane manifest -i
+    <backend-host>/<repository>@<digest>` — crane is an optional
+    diagnostic; `-i` because the local backend is plain HTTP; the host
+    carries no scheme) and the signature verifies (`cosign verify --key
+    cosign.pub --allow-insecure-registry <ref>@<digest>`).
 
 ### Core logs it rejects Gate's serving cert (`policyEnforced=false`)
 
@@ -455,9 +460,9 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   bootstrap token fails.
 - **Cause:** the bootstrap token is **single-use** and burned at first
   registration; the issued credential lives only on the PVC.
-- **Fix:** mint a fresh token (`POST /v1/clusters` for a new cluster, or
-  re-issue for the same name after retiring the old record — retiring
-  revokes its tokens and certificate immediately), restage
+- **Fix:** mint a fresh token (`POST /v1/clusters` with a new name, or
+  delete the old cluster's rows from Core's datastore — there is no
+  delete API, Installation §8 — and re-register the same name), restage
   `weftplane-bootstrap`, and reinstall. Give the credential PVC a
   StorageClass with a dynamic provisioner so this cannot recur on
   reschedule.
