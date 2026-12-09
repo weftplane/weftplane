@@ -230,7 +230,7 @@ renders the shared ingest-token Secret.
 | Core signing | you | `pem`, `kid` (ES256) | `signing.existingSecret` (default `weftplane-core-signing`) |
 | Core bootstrap | **Core** (first boot) | `token` | Single-use first-run admin token — §6.1 |
 | Core TLS | you | `tls.crt`, `tls.key`, `ca.crt` | `tls.existingSecret`; the client-CA key verifies `sa/gate` |
-| Core spoke clients | you | keys named as env vars: `CORE_GATE_CLIENT_CERT`, `CORE_GATE_CLIENT_KEY` (CN `sa/core` — Core dials Gate), `CORE_GATE_CA`, `CORE_AGENT_CA_CERT`, `CORE_AGENT_CA_KEY` (agent-issuing CA — hub registration fails without them), `CORE_FLEET_CLIENT_CERT`, `CORE_FLEET_CLIENT_KEY`, `CORE_FLEET_CLIENT_CA`; rotation keys `CORE_VERIFY_PEM_<kid>` | `extraEnvSecrets` (list of Secret names, exploded via `envFrom` — quote the bracket on the command line) |
+| Core spoke clients | you | keys named as env vars: `CORE_GATE_CLIENT_CERT`, `CORE_GATE_CLIENT_KEY` (CN `sa/core` — Core dials Gate), `CORE_GATE_CA`, `CORE_AGENT_CA_CERT`, `CORE_AGENT_CA_KEY` (agent-issuing CA — hub registration fails without them), `CORE_FLEET_CLIENT_CERT`, `CORE_FLEET_CLIENT_KEY`, `CORE_FLEET_CA`; rotation keys `CORE_VERIFY_PEM_<kid>` | `extraEnvSecrets` (list of Secret names, exploded via `envFrom` — quote the bracket on the command line) |
 | Gate serving TLS | you | cert + key + a client-CA key (named by `tls.clientCAKey`) | `tls.secretName` |
 | Gate → Core client keypair | you | `tls.crt`, `tls.key` (CN `sa/gate`, signed by Core's client CA) | `core.tls.existingSecret` |
 | Core client-CA bundle | you | `ca.crt` | `core.tls.clientCASecret` |

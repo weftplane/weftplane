@@ -202,6 +202,7 @@ current OpenSSL (3.x/4.x) alike. Two rules:
   fails with `Missing '=' after RDN type string`:
 
   ```sh
+  openssl ecparam -name prime256v1 -genkey -noout -out gate.key
   openssl req -new -key gate.key -subj "/CN=sa\/gate" -out gate.csr   # escaped
 
   # Core's own client leaf — Core dials Gate's 9443 with it (staged as
