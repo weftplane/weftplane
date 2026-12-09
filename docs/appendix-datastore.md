@@ -21,8 +21,9 @@ kubectl create namespace weftplane-infra
 
 The StatefulSet below mounts a `pg-tls` Secret and starts Postgres with
 `ssl=on`. Generate a server leaf for the names clients will dial — the
-in-cluster FQDN at minimum (DSNs use `sslmode=require`, which verifies
-the chain):
+in-cluster FQDN at minimum (the DSNs use `sslmode=require`, which
+**encrypts** the connection; it does **not** verify the server's chain
+unless you add `sslrootcert=<path>` with `sslmode=verify-full`):
 
 ```sh
 # reuse your platform CA, or a dedicated one; the leaf needs the SANs
@@ -90,6 +91,8 @@ spec:
             - -c
             - ssl_key_file=/etc/pg-tls/tls.key
           env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:

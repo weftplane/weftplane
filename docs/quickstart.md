@@ -68,6 +68,13 @@ openssl req -new -key client-gate.key -subj "/CN=sa\/core" -out client-gate.csr
 openssl x509 -req -in client-gate.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client-gate.crt -days 3650
 ```
 
+```sh
+# Gate's client leaf (Gate dials Core as sa/gate; staged as gate-core-client)
+openssl ecparam -name prime256v1 -genkey -noout -out gate.key
+openssl req -new -key gate.key -subj "/CN=sa\/gate" -out gate.csr
+openssl x509 -req -in gate.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out gate.crt -days 3650
+```
+
 The remaining secrets follow the same recipes — client leafs (CN
 `sa/<component>`: `sa/core` for Core→Gate, `sa/gate` for Gate→Core,
 `sa/gateway` for Gateway→Gate; escape the slash, `-subj "/CN=sa\/core"`),
@@ -98,13 +105,20 @@ kubectl -n weftplane create secret generic core-spoke-clients \
   --from-literal=CORE_GATE_CA="$(cat ca.crt)" \
   --from-literal=CORE_AGENT_CA_CERT="$(cat agent-ca.crt)" \
   --from-literal=CORE_AGENT_CA_KEY="$(cat agent-ca.key)"
+
+kubectl -n weftplane create secret generic registry-db \
+  --from-literal=dsn='postgres://wp_registry:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+kubectl -n weftplane create secret generic registry-backend \
+  --from-literal=backend-username=<backend-username> \
+  --from-literal=backend-password=<strong-password>
 ```
 
 Stage the remaining components' secrets the same way (`*-db` DSNs, Gate
 and Fleet serving TLS, the Gate→Core client pair `gate-core-client` +
-Core's client-CA bundle `core-client-ca`, the Fleet signing key, the
-Gateway `internalTls` trio, Gate's cosign `keyring.pem` roots Secret) —
-the exact list is
+Core's client-CA bundle `core-client-ca`, the Fleet signing-key Secret
+`weftplane-fleet-signing-key`, the Gateway `internalTls` trio, Gate's
+cosign roots (`gate-roots` + `gate-oci-creds` — the same backend
+credentials; keypair recipe in §5)) — the exact list is
 [Installation §5](installation.md#5-secrets-to-stage-before-install).
 
 ## 4. Install the charts (in order)

@@ -9,8 +9,9 @@ cross-referenced deep reference is [Administration](administration.md).
 
 ## 1. Prerequisites
 
-- **Kubernetes 1.33 or newer** (validated through 1.37). The charts
-  declare no `kubeVersion` constraint, so Helm will not stop you
+- **Kubernetes 1.33–1.35** — the supported N-2 window; newer clusters
+  through 1.37 have been validated but are not claimed as supported. The
+  charts declare no `kubeVersion` constraint, so Helm will not stop you
   elsewhere, but older versions are not validated.
 - **Helm 3.8+** (OCI registry support).
 - **Postgres 14+** reachable from the cluster — Core, Registry, Gate,
@@ -300,6 +301,18 @@ shared ingest-token Secret. At minimum, stage per component:
   `config.fleetURL` renders to the `CORE_FLEET_URL` env var. **Quote the
   bracket** when wiring the Secret — zsh glob-mangles an unquoted
   `extraEnvSecrets[0]` (`--set 'extraEnvSecrets[0]=core-spoke-clients'`).
+- **Registry** — DSN Secret (`dsn`, default `registry-db`) and
+  backend-credentials Secret (keys `backend-username`,
+  `backend-password`, default `registry-backend`); apply the schema
+  migrations (§2) before first use.
+
+  ```sh
+  kubectl -n weftplane create secret generic registry-db \
+    --from-literal=dsn='postgres://wp_registry:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+  kubectl -n weftplane create secret generic registry-backend \
+    --from-literal=backend-username=<backend-username> \
+    --from-literal=backend-password=<strong-password>
+  ```
 - **Gate** — serving TLS secret **with a client-CA key** (without it Gate
   refuses eval/audit/approval traffic on 9443), Gate→Core client keypair
   (CN `sa/gate`), Core's client-CA bundle, database DSN, and — for
@@ -314,11 +327,33 @@ shared ingest-token Secret. At minimum, stage per component:
   kubectl -n weftplane create secret generic core-client-ca \
     --from-file=ca.crt=ca.crt
   ```
+
+  ```sh
+  # Gate's cosign roots — the SAME keypair Fleet signs releases with
+  # (Fleet bullet below). Gate's loader wants PUBLIC KEY PEM blocks, and
+  # cosign.pub is exactly that; keyring.pem is cosign.pub by another name.
+  COSIGN_PASSWORD='' cosign generate-key-pair        # writes cosign.key + cosign.pub
+  kubectl -n weftplane create secret generic gate-roots \
+    --from-file=keyring.pem=cosign.pub
+  kubectl -n weftplane create secret generic gate-oci-creds \
+    --from-literal=username=<backend-username> --from-literal=password=<strong-password>
+  ```
+
+  `gate-oci-creds` carries the same backend user/pass as
+  `registry-backend`.
 - **Operator** — none (enable `webhook.enabled=true` and
   `policy.source=gate` for full-platform installs).
 - **Fleet** — signing-key Secret (`cosign.key`; **must exist before
   install** — the volume is always mounted) and `apiTLS` secret **with a
   client-CA key** (Fleet refuses to boot its TLS listener without one).
+
+  ```sh
+  kubectl -n weftplane create secret generic weftplane-fleet-signing-key \
+    --from-file=cosign.key=cosign.key
+  ```
+
+  The same keypair's public half is `gate-roots`' `keyring.pem` — Fleet
+  signs, Gate verifies (§10).
 - **Lens** — database DSN; `queryTokens` and `cursorKey` values (the
   9443 query listener never opens without both).
 - **Gateway** — `agentTls` secret (8443), the **`internalTls` trio

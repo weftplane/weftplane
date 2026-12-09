@@ -95,10 +95,11 @@ chart-verified):
 ## 2. Prerequisites
 
 - **Kubernetes 1.33–1.35.** The platform follows the N-2 minor-version
-  window (see the compatibility policy above); compatibility has been
-  validated on clusters through 1.37. The charts declare no
+  window (see the compatibility policy above). Compatibility has been
+  validated on clusters through 1.37, but only the N-2 window
+  (1.33–1.35) is the supported claim; the charts declare no
   `kubeVersion` constraint, so Helm will not stop you from installing
-  elsewhere — the supported window is what is validated.
+  elsewhere.
 - **Helm 3.8+** (OCI registry support).
 - **Postgres 14+** reachable from the cluster. Core, Registry, Gate,
   Lens, and the Gateway each take a DSN (the Gateway's is for its
@@ -331,12 +332,18 @@ helm install registry oci://ghcr.io/weftplane/weftplane-registry \
 ```sh
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   --version 1.0.2 -n weftplane \
+  --set fullnameOverride=weftplane-gate \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
   --set core.tls.existingSecret=gate-core-client \
   --set core.tls.clientCASecret=core-client-ca \
   --set tls.secretName=gate-serving-tls \
   --set tls.clientCAKey=ca.crt \
+  --set conditionWriter.clusterScoped=true \
+  --set roots.existingSecret=gate-roots \
+  --set roots.keyringFile=/etc/weftplane-gate/roots/keyring.pem \
+  --set roots.ociBackend=<your-oci-backend-url> \
+  --set roots.ociCredentialsSecret=gate-oci-creds \
   --set policyClients=sa/gateway \
   --set postgres.existingSecret=gate-db
 ```
@@ -345,10 +352,17 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   decision denies; without the client-CA key on the serving secret,
   Gate refuses eval/audit/approval traffic on 9443 (only the
   cert-less webhook and `/healthz` answer).
-- `registry.url` and `core.url` above are release-name independent:
-  the Registry and Core charts default `fullnameOverride`
-  (`weftplane-registry` / `weftplane-core`), so those service names
-  render identically whatever release name you install them under.
+- **Resource names.** The gate chart's fullname helper renders
+  `<release>-<chart>` (release `gate` → `gate-weftplane-gate`), which
+  would miss every cross-chart URL — hence
+  `fullnameOverride=weftplane-gate`. Registry and Core pin their
+  fullname in-chart (`weftplane-registry` / `weftplane-core`), so those
+  references are release-name independent.
+- `conditionWriter.clusterScoped=true` is required for full-platform
+  installs — the default (`namespaces=[]`, clusterScoped false) renders
+  the writer ClusterRole with **no binding**, so releases in
+  operator-materialized `wp-sbx-*` namespaces never get
+  `PolicyCompliant` and park `PolicyBlocked`.
 - `policyClients` values are byte-exact Kubernetes service-account
   principals (e.g. `sa/gateway`) and only mount when a client CA is
   configured.
@@ -359,7 +373,10 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   namespace; set it explicitly only to pin a different identity.
 - Signature-verification policy rules additionally need the `roots`
   block (cosign keyring, Rekor/Fulcio files, identity allowlist, OCI
-  pull credentials); rules that cannot be evaluated deny fail-closed.
+  pull credentials); rules that cannot be evaluated deny fail-closed —
+  so set `roots.existingSecret=gate-roots` (cosign `keyring.pem`),
+  `roots.keyringFile`, `roots.ociBackend`, and
+  `roots.ociCredentialsSecret=gate-oci-creds` as in the command.
 
 ### 4.5 Operator
 
@@ -413,7 +430,7 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
   --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
   --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
   --set config.idpIssuer=<your-oidc-issuer> \
-  --set tls.existingSecret=core-tls \
+  --set tls.existingSecret=weftplane-core-tls \
   --set 'extraEnvSecrets[0]=core-spoke-clients'
 ```
 
@@ -512,8 +529,9 @@ helm install agent oci://ghcr.io/weftplane/weftplane-agent \
 ```sh
 helm install lens oci://ghcr.io/weftplane/weftplane-lens \
   --version 1.0.1 -n weftplane \
+  --set fullnameOverride=weftplane-lens \
   --set database.urlSecret=lens-db \
-  --set queryTokens=<json> \
+  --set 'queryTokens=[{"token":"<query-token>"\,"class":"human"\,"scopes":["platform"]}]' \
   --set cursorKey=<32+-char-random>
 ```
 
@@ -530,6 +548,11 @@ helm install lens oci://ghcr.io/weftplane/weftplane-lens \
   chars, re-validated at load — an invalid one exits non-zero) are
   set. The Console's Lens integration needs one of these
   platform-scope query tokens.
+- **`queryTokens` must use escaped commas (`\,`) exactly as shown** —
+  Helm's set-parser eats bare commas; `--set-json` renders garbage
+  because the template pipes the raw string through `| quote`. Grammar:
+  `class` is `human` or `internal`; scopes are `platform`,
+  `workspace:{uuid}`, or `project:{uuid}` (a bare `*` is rejected).
 - `serviceNames` (`lens-ingest`, `lens-api`) are a cross-component
   contract — keep them stable.
 
@@ -538,6 +561,7 @@ helm install lens oci://ghcr.io/weftplane/weftplane-lens \
 ```sh
 helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --version 1.0.1 -n weftplane \
+  --set fullnameOverride=weftplane-gateway \
   --set gate.url=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
   --set gate.clientCertSecret=gateway-gate-client \
   --set gate.caSecret=gate-serving-ca \
@@ -545,11 +569,14 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --set internalTls.secretName=gateway-internal-tls \
   --set internalTls.clientCASecret=gateway-internal-ca \
   --set postgres.host=<postgres-host> \
+  --set postgres.database=postgres \
   --set postgres.credentialsSecret=gateway-db-creds \
   --set lens.ingestURL=http://lens-ingest.weftplane.svc.cluster.local:4318/v1/ingest/usage \
   --set lens.ingestTokenSecret=lens-ingest-token \
   --set lens.ingestNamespace=weftplane \
-  --set lens.ingestPort=4318
+  --set lens.ingestPort=4318 \
+  --set clusterName=<this-clusters-name> \
+  --set leaseKeys.secretName=gateway-lease-keys
 ```
 
 - **Port 9443 is mTLS-only and fails fast without the `internalTls`
@@ -558,6 +585,9 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   `WFP_INTERNAL_TLS_KEY`, and `WFP_INTERNAL_TLS_CLIENT_CA` must all be
   set, or the pod refuses to serve. Do not assume an unconfigured 9443
   merely loses mTLS callers.
+- **Set `postgres.database` explicitly** — empty derives the database
+  name from the username (`wp_gateway`), which does not exist →
+  CrashLoop `database "wp_gateway" does not exist`.
 - `lens.ingestURL` is the **full path** including `/v1/ingest/usage`.
 - `agentTls.secretName` (8443) should always be set — unset renders a
   plaintext agent listener with a loud warning (dev posture; unlike
@@ -572,6 +602,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
 ```sh
 helm install console oci://ghcr.io/weftplane/weftplane-console \
   --version 1.0.5 -n weftplane \
+  --set fullnameOverride=weftplane-console \
   --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
   --set lens.queryTokenSecret=lens-query-token
 ```
@@ -605,6 +636,7 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
 ```sh
 helm install studio oci://ghcr.io/weftplane/weftplane-studio \
   --version 1.0.1 -n weftplane \
+  --set fullnameOverride=weftplane-studio \
   --set tls.existingSecret=studio-tls \
   --set database.existingSecret=studio-db \
   --set core.url=http://weftplane-core.weftplane.svc.cluster.local:8081 \
@@ -721,8 +753,11 @@ The platform's internal conventions:
   Fulcio roots, identity allowlist). A rule that cannot be evaluated
   denies fail-closed — an unevaluable policy is never a pass.
 - Gate's condition writer (on by default, `conditionWriter.enabled`)
-  stamps `PolicyCompliant` (and related conditions) on CR status
-  after admission.
+  stamps `PolicyCompliant` (and related conditions) on CR status after
+  admission. **Set `conditionWriter.clusterScoped=true` for full-platform
+  installs** — the default (`namespaces=[]`) binds nothing, and no
+  static namespace list can name the operator-materialized `wp-sbx-*`
+  namespaces, so those releases park `PolicyBlocked` forever.
 - Runtime policy distribution to `policyClients` principals (e.g.
   `sa/gateway`) happens over mTLS and requires a client CA on Gate's
   serving secret.
