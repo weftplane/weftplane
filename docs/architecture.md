@@ -144,7 +144,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 ## Request paths
 
 1. **Control path (humans/CI):** Console/CLI → Core REST API → Core dispatches to Registry/Gate/Fleet/Lens internal APIs → responses. Console never talks to Kubernetes directly.
-2. **Reconcile path:** CRD write (Core/GitOps/CLI) → Operator controllers → Gate admission hook → runtime adapter → runtime CRs (kagent) → Kubernetes workloads.
+2. **Reconcile path:** CRD write (Core/GitOps/CLI) → Operator controllers → Gate evaluation (`PolicyCompliant` stamped on the CR status by Gate's condition writer) → runtime adapter → runtime CRs (kagent) → Kubernetes workloads.
 3. **Data path (agents):** agent pod → Gateway (model routing, MCP proxying, A2A) → external providers/servers. Telemetry: agent → OTel collector → Lens.
 4. **Cluster path:** Weft Agent → single outbound TLS connection to **Core's agent hub (port 9443)** → desired state down; status, health, lightweight metrics up.
 
@@ -181,7 +181,7 @@ Publisher           Core (orchestrator)        Registry              Gate       
    │◀── published v1.2.0 (digest sha256:…) + verification report ──────────────────────│
 ```
 
-Publish-time policy evaluation is orchestrated by Core (hub-and-spoke, above): every arrow originates from Core — no Registry→Gate call exists in this flow (the Gate arrow passes over the Registry column). The publish policy decision is blocking, not advisory: an unevaluable policy ⇒ `policy-pending` state, artifact blocked from deploy and curation. Enforcement at deploy remains Gate's fail-closed admission.
+Publish-time policy evaluation is orchestrated by Core (hub-and-spoke, above): every arrow originates from Core — no Registry→Gate call exists in this flow (the Gate arrow passes over the Registry column). The publish policy decision is blocking, not advisory: an unevaluable policy ⇒ `policy-pending` state, artifact blocked from deploy and curation. Enforcement at deploy remains Gate's fail-closed evaluation: the Operator renders a release only once Gate has stamped `PolicyCompliant=True` on it.
 
 Exit state: catalog row + OCI manifest + audit event `artifact.published`.
 

@@ -208,8 +208,9 @@ never sees it.
 
 ## 4. Gate policy
 
-Policy evaluation for deploys is Gate's admission hook; the Operator
-forwards to it when `policy.source=gate` (the default `none` runs a
+Policy evaluation for deploys is Gate's evaluation pipeline; with
+`policy.source=gate` the Operator renders a release only once Gate has
+stamped `PolicyCompliant=True` on it (the default `none` runs a
 standalone Operator with no policy evaluation — an explicit trade-off the
 chart warns about).
 
@@ -244,14 +245,19 @@ turning on signature modes.
 
 ### 4.3 Where policy attaches
 
-- **Admission**: every `agents.weftplane.io` CREATE/UPDATE hits Gate's
-  webhook (operator chart ≥ 1.0.2 ships the validating webhook
-  configuration from `helm install` alone — see
+- **Admission**: every `agents.weftplane.io` CREATE/UPDATE hits the
+  **Operator's** validating webhook (operator chart ≥ 1.0.2 ships the
+  ValidatingWebhookConfiguration from `helm install` alone — see
   [Installation §6.3](installation.md#63-operator)); `failurePolicy`
-  defaults to `Fail`.
+  defaults to `Fail`. The webhook checks the CR schema, digest pinning,
+  referentials, and placeholder/variable consistency — it does not call
+  Gate, so admission alone is not a policy verdict.
 - **Status**: Gate's condition writer stamps `PolicyCompliant` (and
   related conditions) on CR status after admission — on by default;
-  writer-off plus a `require-approval` verdict parks forever.
+  writer-off plus a `require-approval` verdict parks forever. With
+  `policy.source=gate` the Operator waits for `PolicyCompliant=True` and
+  parks the resource `Ready=False, reason=PolicyBlocked` when the
+  condition is absent.
 - **Runtime**: compiled policy distributes over mTLS to `policyClients`
   principals (default `sa/gateway`) — the Gateway pulls the compiled
   document for run-lease evaluation. Entries are byte-exact principal

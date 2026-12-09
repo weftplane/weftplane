@@ -55,8 +55,9 @@ Four paths cover the platform (full detail in
    dispatches to the other services. The Console never talks to
    Kubernetes directly, and agents never reach Core's browser surface.
 2. **Reconcile path** — a CR write (from Core, GitOps, or `wftctl`)
-   is reconciled by the Operator; Gate's admission hook evaluates it;
-   the enabled adapter renders runtime resources.
+   is reconciled by the Operator; Gate evaluates it and stamps
+   `PolicyCompliant` on its status; once that condition is `True` the
+   enabled adapter renders runtime resources.
 3. **Data path** — agent pods send model/MCP/A2A traffic through the
    Gateway to external providers and servers.
 4. **Cluster path** — the Weft Agent holds one outbound TLS connection
@@ -779,8 +780,9 @@ The platform's internal conventions:
 
 ### 5.3 Policy
 
-- Policy evaluation for deploys is Gate's admission hook; the Operator
-  forwards to it when `policy.source=gate` (default `none` — standalone
+- Policy evaluation for deploys is Gate's evaluation pipeline; with
+  `policy.source=gate` the Operator renders a release only once Gate has
+  stamped `PolicyCompliant=True` on it (default `none` — standalone
   Operator installs run without policy evaluation, an explicit
   trade-off the chart warns about).
 - Policy packs load from `policyPacksFile`. Signature-verification

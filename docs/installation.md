@@ -599,8 +599,8 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
 
 | Value | Default | Notes |
 |---|---|---|
-| `registry.url` | `""` | **Fail-closed without it:** every admission denies |
-| `core.url` | `""` | Core's **admission** port 9443 — not its ops 8081 |
+| `registry.url` | `""` | **Fail-closed without it:** every evaluation denies |
+| `core.url` | `""` | Core's **policy-decision** port 9443 — not its ops 8081 |
 | `core.tls.existingSecret` / `core.tls.clientCASecret` | `""` | `sa/gate` client keypair; the CA verifying Core's serving cert |
 | `tls.secretName` / `tls.clientCAKey` | `""` / `""` | Serving cert/key + client-CA key in the same Secret — without the client-CA key, eval/audit/approvals refuse to serve |
 | `policyPacksFile` | `""` | JSON policy packs ([Configuration §4](configuration.md#4-gate-policy)) |
@@ -686,7 +686,7 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
 | Value | Default | Notes |
 |---|---|---|
 | `config.registryURL` | `""` | **Required in-cluster** — Core fails fast without it |
-| `config.gateURL` | `""` | Gate's admission 9443, not ops 8081; unreachable = advisory pre-check records unavailable (proceeds) |
+| `config.gateURL` | `""` | Gate's policy 9443 listener (eval/approvals/policy distribution), not ops 8081; unreachable = advisory pre-check records unavailable (proceeds) |
 | `config.fleetURL` | `""` | Arms the Fleet relay; must be TLS in-cluster |
 | `config.idpIssuer` / `config.idpAudience` | `""` / `weftplane-core` | OIDC; without it, OIDC routes 503 but bootstrap/API-token auth work |
 | `tls.existingSecret` | `""` | Server cert/key + client CA — **unset fails fast in-cluster** (plaintext internal listener is dev-only) |
@@ -1149,15 +1149,22 @@ spec:
 
 ```sh
 kubectl apply -f smoke-release.yaml
-# Error from server: admission webhook denied the request:
-# policy denied: gate.baseline.publish-committed
+# agentrelease.agents.weftplane.io/smoke-release created
+kubectl -n wp-demo get agentrelease smoke-release -o yaml
 ```
 
-Gate's baseline `publish-committed` rule denies an artifact whose digest
-has no Registry publish record. **This refusal is correct fail-closed
-behaviour, not a bug.** If the webhook is not yet live, the Operator
-admits the release and Gate parks it `PolicyBlocked` instead — the same
-outcome ([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
+Admission **accepts** the release: the operator's validating webhook
+checks the schema and digest pinning, not the Registry catalog. Gate then
+evaluates it and the Operator parks the release `Ready=False,
+reason=PolicyBlocked` because `PolicyCompliant` is absent — Gate's
+baseline `publish-committed` denial (digest unknown in the Registry view)
+is the cause. **This refusal is correct fail-closed behaviour, not a
+bug.** With the condition writer scoped as in §6.2
+(`conditionWriter.clusterScoped=true`) Gate's condition lands on the
+release status in `wp-demo`; without a writer binding there the release
+still parks `PolicyBlocked` (the Operator's gate check is
+condition-based), so the smoke works either way
+([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
 
 > **Known limitation on v1.0.x**
 >
