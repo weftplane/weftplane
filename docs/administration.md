@@ -95,7 +95,8 @@ chart-verified):
 ## 2. Prerequisites
 
 - **Kubernetes 1.33–1.35.** The platform follows the N-2 minor-version
-  window (see the compatibility policy above). The charts declare no
+  window (see the compatibility policy above); compatibility has been
+  validated on clusters through 1.37. The charts declare no
   `kubeVersion` constraint, so Helm will not stop you from installing
   elsewhere — the supported window is what is validated.
 - **Helm 3.8+** (OCI registry support).
@@ -228,7 +229,7 @@ renders the shared ingest-token Secret.
 | Core signing | you | `pem`, `kid` (ES256) | `signing.existingSecret` (default `weftplane-core-signing`) |
 | Core bootstrap | **Core** (first boot) | `token` | Single-use first-run admin token — §6.1 |
 | Core TLS | you | `tls.crt`, `tls.key`, `ca.crt` | `tls.existingSecret`; the client-CA key verifies `sa/gate` |
-| Core spoke clients | you | keys named as env vars: `CORE_FLEET_CLIENT_CERT`, `CORE_FLEET_CLIENT_KEY`, `CORE_FLEET_CLIENT_CA`; rotation keys `CORE_VERIFY_PEM_<kid>` | `extraEnvSecrets` (list of Secret names, exploded via `envFrom`) |
+| Core spoke clients | you | keys named as env vars: `CORE_GATE_CLIENT_CERT`, `CORE_GATE_CLIENT_KEY` (CN `sa/core` — Core dials Gate), `CORE_GATE_CA`, `CORE_AGENT_CA_CERT`, `CORE_AGENT_CA_KEY` (agent-issuing CA — hub registration fails without them), `CORE_FLEET_CLIENT_CERT`, `CORE_FLEET_CLIENT_KEY`, `CORE_FLEET_CLIENT_CA`; rotation keys `CORE_VERIFY_PEM_<kid>` | `extraEnvSecrets` (list of Secret names, exploded via `envFrom` — quote the bracket on the command line) |
 | Gate serving TLS | you | cert + key + a client-CA key (named by `tls.clientCAKey`) | `tls.secretName` |
 | Gate → Core client keypair | you | `tls.crt`, `tls.key` (CN `sa/gate`, signed by Core's client CA) | `core.tls.existingSecret` |
 | Core client-CA bundle | you | `ca.crt` | `core.tls.clientCASecret` |
@@ -413,7 +414,7 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
   --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
   --set config.idpIssuer=<your-oidc-issuer> \
   --set tls.existingSecret=core-tls \
-  --set extraEnvSecrets[0]=core-spoke-clients
+  --set 'extraEnvSecrets[0]=core-spoke-clients'
 ```
 
 - `config.registryURL` is **required in-cluster** — Core fails fast at
@@ -665,10 +666,10 @@ Chart defaults (requests → limits), useful for capacity planning:
 The platform's internal conventions:
 
 - **Client identities.** Service-to-service callers present leaf certs
-  with well-known CNs: `sa/gate` (Gate → Core and the default
-  `tls.clientIdentity` Core expects), `sa/gateway` (Gateway → Gate,
-  CN-only leaf). The Gateway's internal listener additionally accepts
-  only principals in `internalAllowedSAs`.
+  with well-known CNs: `sa/core` (Core → Gate), `sa/gate` (Gate → Core
+  and the default `tls.clientIdentity` Core expects), `sa/gateway`
+  (Gateway → Gate, CN-only leaf). The Gateway's internal listener
+  additionally accepts only principals in `internalAllowedSAs`.
 - **Client CAs.** Each mTLS listener verifies callers against a
   client-CA bundle you supply (`tls.clientCAKey` on Gate's serving
   secret; `ca.crt` on Core's TLS secret; `internalTls.clientCASecret`

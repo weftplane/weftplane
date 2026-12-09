@@ -45,6 +45,7 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 - **[Configuration](configuration.md)** — workspaces and roles, agent runtimes, telemetry bindings, and policy.
 - **[Administration](administration.md)** — the deep reference: secrets matrix, TLS/PKI, day-2 operations, token rotation, upgrades, and backups.
 - **[Troubleshooting](troubleshooting.md)** — every known failure mode as symptom → cause → fix.
+- **[Datastore reference](appendix-datastore.md)** — tested reference manifests for a TLS Postgres 16 and a self-hosted OCI backend.
 - **[Architecture](architecture.md)** — the component map, trust model, state stores, and request paths.
 
 ## Status

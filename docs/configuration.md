@@ -172,6 +172,13 @@ helm upgrade lens oci://ghcr.io/weftplane/weftplane-lens \
 
 The 9443 query API opens only when **both** `queryTokens` (JSON array of
 `{"token","class","scopes"}`) and `cursorKey` (≥ 32 chars) are set. The
+token grammar fails closed at Lens load: `class` is `human` (bearer
+callers such as the Console's backend) or `internal` (mTLS service
+callers), and each scope is `platform`, `workspace:{uuid}`, or
+`project:{uuid}` — a bare `*` is rejected. Pass the array as an
+escaped-comma `--set` string (the working form is in
+[Installation §6.6](installation.md#66-lens)); `--set-json` fails because
+the template pipes the raw string through `| quote`. The
 Console's Lens integration needs one platform-scope query token — stage it
 as the Secret named by the Console chart's `lens.queryTokenSecret` (default
 key `lens-query-token`); the token stays in the Console backend and the SPA

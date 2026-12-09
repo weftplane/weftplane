@@ -117,6 +117,24 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** give every port a `name` (e.g. `http`, `tcp-postgres`) and
   re-apply.
 
+### The very first install fails: `namespaces "weftplane-system" not found`
+
+- **Symptom:** the first `helm install` of any chart errors with
+  `namespaces "weftplane-system" not found`; the immediate retry then
+  fails with `cannot reuse a name, still in use`.
+- **Cause:** the charts apply RBAC into `weftplane-system` even when the
+  release targets `weftplane` — that namespace must exist first. The
+  failed attempt still registers the release name, so the retry is
+  rejected until the failed release is removed.
+- **Fix:** create both namespaces, remove the failed release, re-install:
+
+  ```sh
+  kubectl create namespace weftplane
+  kubectl create namespace weftplane-system
+  helm uninstall <release> -n weftplane
+  # re-run the install command
+  ```
+
 ### Render-time failures (install/upgrade refuses to render)
 
 | Symptom | Cause |
@@ -275,6 +293,40 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   approval via Gate's approvals API (or the Console's approvals inbox).
   For namespaces no static list can name (per-run `wp-sbx-*`), set
   `conditionWriter.clusterScoped: true`.
+
+### A release parks `waiting for a policy gate decision (PolicyCompliant absent)`
+
+- **Symptom:** the AgentRelease sits at `type: Ready, status: "False",
+  reason: PolicyBlocked` and never appears in `wftctl get agents`. This
+  is a checklist, not a hang — the release is waiting for Gate, and Gate
+  needs four things.
+- **Cause (any one of):**
+  1. Gate's condition-writer has **no binding**. The chart default
+     (`conditionWriter.clusterScoped=false`, `namespaces=[]`) renders
+     the ClusterRole but binds it nowhere, so Gate can never stamp.
+  2. Core→Gate mTLS is broken — Core is missing its `CORE_GATE_*`
+     staging (§5 of [Installation](installation.md#5-secrets-to-stage-before-install)),
+     so Gate's log shows `TLS handshake error … bad certificate` and the
+     decision request never completes.
+  3. The artifact cannot be verified: the digest does not exist in the
+     OCI backend Gate pulls from (`roots.ociBackend`), or the signature
+     does not verify against `roots.keyringFile`. Signature rules deny
+     unevaluated — a placeholder digest parks forever.
+- **Fix:** check in order:
+  - **Binding:** `kubectl get clusterrolebinding | grep condition-writer`
+    — absent means Gate was installed without
+    `conditionWriter.clusterScoped=true` (§6.2); `helm upgrade` the
+    release to add it.
+  - **Gate logs:** `kubectl -n weftplane logs deploy/weftplane-gate |
+    grep -iE 'eval|stamp|tls'` — evaluation activity, no handshake
+    errors.
+  - **Core→Gate mTLS:** the `core-spoke-clients` Secret carries
+    `CORE_GATE_CLIENT_CERT`/`CORE_GATE_CLIENT_KEY`/`CORE_GATE_CA` and
+    Core was rolled after staging (a Secret value change is not a
+    pod-spec change).
+  - **Artifact:** the digest exists in the backend (`crane manifest
+    <backend-url>/<repository>@<digest>`) and the signature verifies
+    (`cosign verify --key cosign.pub --insecure-registry <ref>@<digest>`).
 
 ### Core logs it rejects Gate's serving cert (`policyEnforced=false`)
 

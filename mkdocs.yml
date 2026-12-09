@@ -9,6 +9,7 @@ nav:
   - Configuration: configuration.md
   - Administration: administration.md
   - Troubleshooting: troubleshooting.md
+  - Datastore reference: appendix-datastore.md
   - Architecture: architecture.md
   - Design Records:
       - Platform design record: design/design-platform.md
