@@ -22,7 +22,18 @@ needs.
 ### 1.1 Service accounts and tokens
 
 Create a service account, then issue it an API token (tokens carry
-mandatory expiry — default 90 days, capped at 365):
+mandatory expiry — default 90 days, capped at 365).
+
+The curls below send `$WFTCTL_TOKEN` — a platform-admin bearer token
+exported in your shell. On a fresh install the bootstrap token is the
+only unauthenticated credential: redeem it once at
+`POST /v1/auth/bootstrap/session` with body
+`{"token":"<wfp_boot_…>","client":"cli"}` and export the returned
+`accessToken` (short-lived; the redemption burns the single-use token,
+so use it for REST calls or `wftctl login --bootstrap-token`, not
+both). For durable automation, mint an API token for a platform-admin
+service account (below) and export that instead. `wftctl`'s interactive
+session JWT is keyring-wrapped and cannot be pasted as a bearer token.
 
 ```sh
 curl -X POST https://<core-address>/v1/service_accounts \

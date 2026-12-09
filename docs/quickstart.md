@@ -179,12 +179,14 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --set internalTls.secretName=gateway-internal-tls --set internalTls.clientCASecret=gateway-internal-ca \
   --set postgres.host=<postgres-host> --set postgres.database=postgres \
   --set postgres.credentialsSecret=gateway-db-creds \
+  --set 'networkPolicy.gateCoreEgressNamespaces[0]=weftplane' \
   --set clusterName=<this-clusters-name> --set leaseKeys.secretName=gateway-lease-keys
 
 helm install console oci://ghcr.io/weftplane/weftplane-console \
   --version 1.0.5 -n weftplane \
   --set fullnameOverride=weftplane-console \
   --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
+  --set lens.egressNamespace=weftplane \
   --set lens.queryTokenSecret=lens-query-token
 
 helm install studio oci://ghcr.io/weftplane/weftplane-studio \
@@ -227,7 +229,10 @@ set `--set csp.upgradeInsecureRequests=false` — see
 ## 6. Attach a workload cluster
 
 1. Register it (Platform-admin scope) — the response carries a single-use
-   bootstrap token:
+   bootstrap token. The curl uses `$WFTCTL_TOKEN`, a platform-admin bearer
+   token exported in your shell —
+   [Configuration §1.1](configuration.md#11-service-accounts-and-tokens)
+   shows how to obtain one:
 
    ```sh
    curl -X POST https://<core-address>/v1/clusters \

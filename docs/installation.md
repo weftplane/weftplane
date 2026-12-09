@@ -755,6 +755,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --set lens.ingestTokenSecret=lens-ingest-token \
   --set lens.ingestNamespace=weftplane \
   --set lens.ingestPort=4318 \
+  --set 'networkPolicy.gateCoreEgressNamespaces[0]=weftplane' \
   --set clusterName=<this-clusters-name> \
   --set leaseKeys.secretName=gateway-lease-keys
 ```
@@ -770,6 +771,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
 | `leaseKeys.secretName` + `clusterName` | `""` | Run-lease signing; `clusterName` must name **this** cluster |
 | `lens.ingestURL` | `""` | **Full path** including `/v1/ingest/usage` |
 | `keysNamespace` | `weftplane-keys` | Where `wp-{workspace}-{provider}` provider-key Secrets live |
+| `networkPolicy.gateCoreEgressNamespaces` | `[weftplane-system]` | Namespaces the gateway may reach Gate/Core on :9443. **A co-located install (everything in `weftplane`) must set this to `weftplane`** — the chart cannot know where the control plane lives; left at the default, policy fetches are NetworkPolicy-denied |
 | `replicaCount` | `2` | With a PDB `minAvailable: 1` |
 | `service.type` | `ClusterIP` | Ports 8443 / 9443 / 8081 |
 
@@ -788,6 +790,7 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
   --version 1.0.5 -n weftplane \
   --set fullnameOverride=weftplane-console \
   --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
+  --set lens.egressNamespace=weftplane \
   --set lens.queryTokenSecret=lens-query-token
 ```
 
@@ -795,6 +798,7 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
 |---|---|---|
 | `core.url` | in-cluster Core 8081 | The browser never reaches Core directly — the BFF proxies everything |
 | `lens.queryUrl` / `lens.queryTokenSecret` | `""` | Empty `queryUrl` = `/v1/lens/*` routes 503; the platform-scope token stays server-side |
+| `lens.egressNamespace` / `.egressPort` | `lens` / `9443` | NetworkPolicy egress target for the Lens query listener (used when `queryUrl` is set). **Set it to Lens's namespace (`weftplane` here)** — the chart default `lens` leaves `/v1/lens/*` NetworkPolicy-blocked |
 | `service.type` | `ClusterIP` | **New in 1.0.5** — set `NodePort` (+ `service.nodePort` to pin) for direct exposure |
 | `service.nodePort` | `""` | Optional static NodePort when `service.type=NodePort` |
 | `csp.upgradeInsecureRequests` | `true` | **New in 1.0.5** — set `false` for plain-HTTP exposure (else the SPA's assets upgrade to HTTPS and die) |
@@ -887,7 +891,10 @@ To attach a workload cluster, register it from the management plane
 
 1. **Register** (Platform-admin scope). This creates the cluster and a
    **single-use `wfp_boot_` bootstrap token in one transaction** — no
-   manual database seeding:
+   manual database seeding. The curl uses `$WFTCTL_TOKEN`, a
+   platform-admin bearer token exported in your shell —
+   [Configuration §1.1](configuration.md#11-service-accounts-and-tokens)
+   shows how to obtain one.
 
    ```sh
    curl -X POST https://<core-address>/v1/clusters \

@@ -585,6 +585,7 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   --set lens.ingestTokenSecret=lens-ingest-token \
   --set lens.ingestNamespace=weftplane \
   --set lens.ingestPort=4318 \
+  --set 'networkPolicy.gateCoreEgressNamespaces[0]=weftplane' \
   --set clusterName=<this-clusters-name> \
   --set leaseKeys.secretName=gateway-lease-keys
 ```
@@ -595,6 +596,10 @@ helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
   `WFP_INTERNAL_TLS_KEY`, and `WFP_INTERNAL_TLS_CLIENT_CA` must all be
   set, or the pod refuses to serve. Do not assume an unconfigured 9443
   merely loses mTLS callers.
+- **`networkPolicy.gateCoreEgressNamespaces` defaults to
+  `[weftplane-system]`** — set it to `weftplane` for a co-located
+  install, or the gateway cannot reach Gate/Core on :9443 and policy
+  fetches fail.
 - **Set `postgres.database` explicitly** — empty derives the database
   name from the username (`wp_gateway`), which does not exist →
   CrashLoop `database "wp_gateway" does not exist`.
@@ -614,6 +619,7 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
   --version 1.0.5 -n weftplane \
   --set fullnameOverride=weftplane-console \
   --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
+  --set lens.egressNamespace=weftplane \
   --set lens.queryTokenSecret=lens-query-token
 ```
 
@@ -623,6 +629,9 @@ helm install console oci://ghcr.io/weftplane/weftplane-console \
 - `lens.queryUrl` empty means `/v1/lens/*` endpoints return 503. The
   query token is platform-scope and stays in the backend; the SPA
   never sees it.
+- `lens.egressNamespace` defaults to `lens` — set it to Lens's
+  namespace (`weftplane`) or the console→Lens query path is
+  NetworkPolicy-blocked.
 - `service.type` (default `ClusterIP`) and `service.nodePort` (new in
   1.0.5) expose the BFF directly — prefer the ingress, or a dedicated
   Helm-unmanaged Service; see §7.1 for why chart-owned Services must
