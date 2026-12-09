@@ -378,10 +378,12 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
   standalone. Chart 1.0.2 ships admission complete from `helm install`
   alone: the serving-cert Secret and the ValidatingWebhookConfiguration
   render as regular chart resources — no post-install hook, no
-  `kubectl` post-steps — with one rule per served path across all nine
-  CRDs (including `sandboxruns`) and `webhook.failurePolicy` from values
-  (default `Fail`).
-- The serving-cert Secret (`<release>-webhook-cert`) is the source of
+  `kubectl` post-steps — with one rule per served path across **eight**
+  of the nine CRDs (`sandboxruns` is intentionally not webhook-gated —
+  no validator is registered for it) and `webhook.failurePolicy` from
+  values (default `Fail`).
+- The serving-cert Secret (`weftplane-operator-webhook-cert` — the
+  chart's fullname, independent of the release name) is the source of
   truth: upgrades **reuse** the stored CA pair, so admission never gaps
   mid-roll. Deliberate rotation = delete that Secret, then `helm
   upgrade` — a fresh pair is minted and the VWC `caBundle` updated in
@@ -897,11 +899,23 @@ For a minor upgrade:
 4. **Never `kubectl patch` a chart-owned Service.** A manual
    `kubectl patch svc … -p '{"spec":{"type":"NodePort"}}'` claims
    `.spec.type` under its own field manager; the next
-   `helm upgrade` then fails on that field — and `--take-ownership`
-   does **not** clear it. Recover: patch the Service back to
-   `ClusterIP`, upgrade, and expose via the chart's `service.type`/
-   `service.nodePort` values (Core; Console ≥ 1.0.5; Studio ≥ 1.0.1)
-   or a dedicated Helm-unmanaged Service.
+   `helm upgrade` then fails server-side-apply on that field — even
+   when the values match, and neither `--take-ownership` nor a
+   `--force-conflicts` re-apply clears the co-ownership. Recover:
+   delete the conflicted object and re-run the upgrade — Helm
+   recreates it with clean field ownership (`kubectl -n <ns> delete svc
+   <name> --wait=false`; confirm it is gone before re-running — a pinned
+   NodePort can take a few seconds to release, and a too-fast upgrade
+   fails with `provided port is already allocated`, so wait and retry).
+   Stateless objects only — for anything
+   stateful, front it with a dedicated Helm-unmanaged Service instead.
+   After a failed `helm upgrade`, also check the `default` namespace for
+   objects named after your release (a Helm 4 retry has been observed
+   creating the release's Service, Deployment, and NetworkPolicy there):
+   `kubectl -n default get deploy,svc,netpol -o name | grep <release>` —
+   delete exactly those and nothing else in `default`. Expose via the
+   chart's `service.type`/`service.nodePort` values (Core; Console ≥
+   1.0.5; Studio ≥ 1.0.1).
 5. **Changing a Secret's value does not restart anything.** Helm
    re-renders the Deployment only when its *spec* changes; a rotated
    DSN/token/key in an `existingSecret` is invisible to it. After any
@@ -911,12 +925,15 @@ For a minor upgrade:
    *value* — e.g. `--set pickupDisabled=0` — is a spec change and
    does restart.)
 6. **Upgrading off a wedged chart-1.0.1 Operator release.** Its
-   pre-delete hook Job can never succeed, so plain `helm uninstall` of
-   the old release blocks. Uninstall with `--no-hooks` (or delete the
-   leftover hook Job first), then install 1.0.2. Orphaned 1.0.1 hook
-   resources (Job, ServiceAccount, ClusterRole/Binding, ConfigMap) are
-   not release-managed by 1.0.2 — delete them by hand. Full procedure:
-   [Troubleshooting §1](troubleshooting.md#helm-uninstall-of-a-wedged-101-operator-release-hangs).
+   pre-delete hook Job (`weftplane-operator-webhook-delete`, a shell-less
+   image) can never succeed, so plain `helm uninstall` blocks. Uninstall
+   with `--no-hooks`, then delete the hook-applied
+   `weftplane-operator-validation.agents.weftplane.io` VWC by hand — it
+   is not a release resource and no hook will remove it; left in place
+   it rejects every `agents.weftplane.io` write and collides with 1.0.2's
+   install. Any leftover hook Jobs/ServiceAccount/ConfigMap: delete by
+   hand. Full procedure:
+   [Troubleshooting §1](troubleshooting.md#helm-uninstall-of-a-wedged-101-operator-release-never-completes).
 
 For a major upgrade, run the new version side-by-side and migrate —
 the policy explicitly does not promise in-place major upgrades.
@@ -938,7 +955,7 @@ What the platform documents today:
 | Provider keys | Update the `wp-{workspace}-{provider}` Secret (§3.4). |
 | Fleet signing key | Consumed from the `signingKey.secretName` Secret; no managed rotation flow exists — plan a Secret update + rollout window. |
 | mTLS leaf/client-CA certs | No managed rotation flow is documented; distribute new bundles per §5.1 and roll the referencing Secrets. |
-| Operator webhook CA (`<release>-webhook-cert`) | The Secret is the source of truth — upgrades **reuse** the stored pair (no admission gap). Deliberate rotation: delete the Secret, then `helm upgrade`. |
+| Operator webhook CA (`weftplane-operator-webhook-cert`) | The Secret is the source of truth — upgrades **reuse** the stored pair (no admission gap). Deliberate rotation: delete the Secret, then `helm upgrade`. |
 
 Anything not in this table has no documented rotation procedure —
 treat rotation as a manual Secret-management exercise.

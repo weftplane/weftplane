@@ -366,12 +366,16 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
 Chart 1.0.2 ships admission **complete from `helm install` alone**: the
 serving cert Secret and the ValidatingWebhookConfiguration render as
 regular chart resources (no post-install hook, no `kubectl` steps), the
-VWC carries one rule per served path across all **nine** `agents.weftplane.io`
-CRDs (`agentdefinitions`, `agentfleets`, `agentpolicies`, `agentprompts`,
-`agentreleases`, `agentskills`, `agentworkflows`, `mcpartifacts`,
-`sandboxruns`), and it survives `helm upgrade`/rollback.
+VWC carries one rule per served path across **eight** of the nine
+`agents.weftplane.io` CRDs (`agentdefinitions`, `agentfleets`,
+`agentpolicies`, `agentprompts`, `agentreleases`, `agentskills`,
+`agentworkflows`, `mcpartifacts`) — `sandboxruns` is intentionally not
+webhook-gated (schema validation only; no validator is registered for
+it, and a rule targeting an unserved path would reject every
+`sandboxrun` write) — and it survives `helm upgrade`/rollback.
 
-The serving-cert Secret (`<release>-webhook-cert`) is the source of
+The serving-cert Secret (`weftplane-operator-webhook-cert` — the chart's
+fullname, independent of the release name) is the source of
 truth: upgrades **reuse** the stored CA pair, so admission never gaps
 mid-roll. Deliberate CA rotation = delete that Secret, then upgrade —
 the chart mints a fresh pair and updates the VWC's `caBundle` in the

@@ -25,27 +25,42 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   no post-install step, and the release goes `deployed`. The stale `failed`
   status clears on the next `helm upgrade`.
 
-### `helm uninstall` of a wedged 1.0.1 operator release hangs
+### `helm uninstall` of a wedged 1.0.1 operator release never completes
 
 - **Symptom:** removing the old release — `helm uninstall operator -n
-  weftplane` — never completes; Helm waits on
-  `post-delete … weftplane-operator-webhook-apply … context deadline
-  exceeded`.
-- **Cause:** chart **1.0.1** wired the shell-less webhook-apply Job as a
-  **pre-delete** hook too. It can never succeed, so the uninstall blocks
-  on its deadline — the install wedge above, mirrored on delete.
-- **Fix:** bypass the hooks. Either delete the leftover hook Job first,
-  or uninstall with hooks disabled:
+  weftplane` — stalls in the pre-delete phase and never finishes.
+- **Cause:** chart **1.0.1** ships a pre-delete hook Job
+  (`weftplane-operator-webhook-delete`) that runs `/bin/sh` on the same
+  shell-less kubectl image as the install hook — the pod can never start,
+  so the pre-delete phase never completes and the uninstall blocks on its
+  deadline. That Job exists to delete the hook-applied
+  ValidatingWebhookConfiguration — so the VWC survives every removal
+  path: it was applied by the hook Job, is not a release resource, and
+  the hook that would remove it is the one that cannot run.
+- **Fix:** uninstall with hooks disabled, then remove the VWC by hand —
+  a leftover pathless VWC with `failurePolicy: Fail` rejects **every**
+  `agents.weftplane.io` create/update cluster-wide and collides with
+  chart 1.0.2's own VWC (`resource already exists`):
 
   ```sh
-  kubectl -n weftplane get jobs | grep webhook-apply   # find the exact name
-  kubectl -n weftplane delete job <webhook-apply-job>
-  helm uninstall operator -n weftplane                 # or add --no-hooks
+  helm uninstall operator -n weftplane --no-hooks
+  kubectl delete validatingwebhookconfiguration \
+    weftplane-operator-validation.agents.weftplane.io --ignore-not-found
+  kubectl -n weftplane delete job weftplane-operator-webhook-apply \
+                                  weftplane-operator-webhook-delete \
+                                  --ignore-not-found
+  kubectl -n weftplane delete serviceaccount \
+    weftplane-operator-webhook-hook --ignore-not-found
+  kubectl -n weftplane delete configmap \
+    weftplane-operator-webhook-vwc --ignore-not-found
   ```
 
-  Orphaned 1.0.1 hook resources — the hook Job, its ServiceAccount,
-  ClusterRole and Binding, and ConfigMap — are **not** release-managed by
-  chart 1.0.2; delete any leftovers by hand once 1.0.2 is in.
+  The two hook Jobs, the `weftplane-operator-webhook-hook`
+  ServiceAccount, and the `weftplane-operator-webhook-vwc` ConfigMap are
+  hook-created and not release-managed — verify with
+  `kubectl -n weftplane get jobs,sa,cm | grep webhook` and delete what
+  remains. (The ClusterRole and Binding are regular chart resources and
+  go with the release.)
 
 ### `failed calling webhook … could not find the requested resource`
 
@@ -54,9 +69,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Cause:** a ValidatingWebhookConfiguration whose single entry has no
   per-resource path (operator chart 1.0.1's applied-by-hand manifest), or
   none at all, fronting the group with `failurePolicy: Fail`.
-- **Fix:** chart 1.0.2 ships one rule per served CRD path (all nine
-  `agents.weftplane.io` resources, including `sandboxruns`) and creates it
-  from `helm install`. Upgrade; no manual surgery. To confirm:
+- **Fix:** chart 1.0.2 ships one rule per served CRD path — eight of the
+  nine `agents.weftplane.io` resources; `sandboxruns` is intentionally
+  not webhook-gated (no validator is registered for it, and a rule
+  targeting an unserved path would reject every `sandboxrun` write under
+  `failurePolicy: Fail`) — and creates the VWC from `helm install`.
+  Upgrade; no manual surgery. To confirm:
 
   ```sh
   kubectl get validatingwebhookconfigurations -o yaml | grep -A2 'resources:'
@@ -279,11 +297,23 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Cause:** `kubectl patch svc … -p '{"spec":{"type":"NodePort"}}'`
   claims the field under its own field manager; Helm then cannot apply its
   version.
-- **Fix:** patch the Service back to `ClusterIP`, upgrade, then expose
+- **Fix:** delete the conflicted Service and re-run the upgrade — Helm
+  recreates it with clean field ownership (`kubectl -n <ns> delete svc
+  <name> --wait=false`; confirm it is gone before re-running — a pinned
+  NodePort can take a few seconds to release, and a too-fast upgrade
+  fails with `provided port is already allocated`, so wait and retry).
+  Patching the field back first does **not**
+  clear the co-ownership (Helm refuses a co-owned field even when the
+  values match), and neither does `--take-ownership`. Then expose
   through chart values — `service.type`/`service.nodePort` exist on the
   Core, Console (≥ 1.0.5), and Studio (≥ 1.0.1) charts — or front the
   release with a **dedicated, Helm-unmanaged** Service (a separate
   manifest/field-manager). Never `kubectl patch` a chart-owned Service.
+  If a failed `helm upgrade` left byproducts in the `default` namespace
+  (a Helm 4 retry has been observed creating the release's Service,
+  Deployment, and NetworkPolicy there), delete exactly those —
+  `kubectl -n default get deploy,svc,netpol -o name | grep <release-name>`
+  — and nothing else in `default`.
 
 ### Console renders blank/broken over plain HTTP
 
