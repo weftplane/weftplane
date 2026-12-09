@@ -283,12 +283,24 @@ shared ingest-token Secret. At minimum, stage per component:
   full set at boot.
 
   ```sh
+  kubectl -n weftplane create secret generic weftplane-core-db \
+    --from-literal=url='postgres://wp_core:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+  kubectl -n weftplane create secret generic weftplane-core-signing \
+    --from-file=pem=signing.pem --from-literal=kid="$(cat kid.txt)"
+  kubectl -n weftplane create secret generic weftplane-core-tls \
+    --from-file=tls.crt=tls.crt --from-file=tls.key=tls.key --from-file=ca.crt=ca.crt
+  ```
+
+  ```sh
   kubectl -n weftplane create secret generic core-spoke-clients \
     --from-literal=CORE_GATE_CLIENT_CERT="$(cat client-gate.crt)" \
     --from-literal=CORE_GATE_CLIENT_KEY="$(cat client-gate.key)" \
     --from-literal=CORE_GATE_CA="$(cat ca.crt)" \
     --from-literal=CORE_AGENT_CA_CERT="$(cat agent-ca.crt)" \
-    --from-literal=CORE_AGENT_CA_KEY="$(cat agent-ca.key)"
+    --from-literal=CORE_AGENT_CA_KEY="$(cat agent-ca.key)" \
+    --from-literal=CORE_FLEET_CLIENT_CERT="$(cat client-gate.crt)" \
+    --from-literal=CORE_FLEET_CLIENT_KEY="$(cat client-gate.key)" \
+    --from-literal=CORE_FLEET_CA="$(cat ca.crt)"
   ```
 
   | Secret key | Purpose |
@@ -296,10 +308,15 @@ shared ingest-token Secret. At minimum, stage per component:
   | `CORE_GATE_CLIENT_CERT` / `CORE_GATE_CLIENT_KEY` | The client keypair Core presents when dialing Gate's 9443 — issue it with CN `sa/core` (§2). Do **not** confuse it with `tls.clientIdentity` (default `sa/gate`): that value is the identity Core expects **Gate's own** client cert to carry when Gate dials Core |
   | `CORE_GATE_CA` | The CA that signed Gate's serving cert — Core verifies it |
   | `CORE_AGENT_CA_CERT` / `CORE_AGENT_CA_KEY` | The agent-issuing CA (§4) — **hub registration fails without it** |
+  | `CORE_FLEET_CLIENT_CERT` / `CORE_FLEET_CLIENT_KEY` | Core's client leaf toward Fleet's 9443 — Fleet pins the caller to CN `sa/core`, so reuse the `client-gate` leaf |
+  | `CORE_FLEET_CA` | The CA that signed Fleet's serving cert — Core verifies it |
 
-  The Fleet relay URL is chart-wired, not secret-carried:
-  `config.fleetURL` renders to the `CORE_FLEET_URL` env var. **Quote the
-  bracket** when wiring the Secret — zsh glob-mangles an unquoted
+  The Fleet relay URL is chart-wired (`config.fleetURL` renders to the
+  `CORE_FLEET_URL` env var), but the **TLS material is secret-carried and
+  mandatory in-cluster**: with `config.fleetURL` set, Core refuses to
+  start without `CORE_FLEET_CLIENT_CERT`/`CORE_FLEET_CLIENT_KEY`/`CORE_FLEET_CA`
+  — it will not dial the relay plaintext. **Quote the bracket** when
+  wiring the Secret — zsh glob-mangles an unquoted
   `extraEnvSecrets[0]` (`--set 'extraEnvSecrets[0]=core-spoke-clients'`).
 - **Registry** — DSN Secret (`dsn`, default `registry-db`) and
   backend-credentials Secret (keys `backend-username`,
@@ -341,11 +358,34 @@ shared ingest-token Secret. At minimum, stage per component:
 
   `gate-oci-creds` carries the same backend user/pass as
   `registry-backend`.
+
+  ```sh
+  # Gate serving TLS — SANs for the names Core and the Gateway dial;
+  # ca.crt is the client-CA key Gate verifies callers against
+  openssl ecparam -name prime256v1 -genkey -noout -out gate-serving.key
+  openssl req -new -key gate-serving.key -subj "/CN=weftplane-gate" -out gate-serving.csr
+  printf 'subjectAltName=DNS:weftplane-gate,DNS:weftplane-gate.weftplane.svc,DNS:weftplane-gate.weftplane.svc.cluster.local\n' > gate-serving-san.cnf
+  openssl x509 -req -in gate-serving.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out gate-serving.crt -days 3650 -extfile gate-serving-san.cnf
+  kubectl -n weftplane create secret generic gate-serving-tls \
+    --from-file=tls.crt=gate-serving.crt --from-file=tls.key=gate-serving.key --from-file=ca.crt=ca.crt
+  kubectl -n weftplane create secret generic gate-db \
+    --from-literal=url='postgres://wp_gate:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+  ```
 - **Operator** — none (enable `webhook.enabled=true` and
   `policy.source=gate` for full-platform installs).
 - **Fleet** — signing-key Secret (`cosign.key`; **must exist before
   install** — the volume is always mounted) and `apiTLS` secret **with a
   client-CA key** (Fleet refuses to boot its TLS listener without one).
+
+  ```sh
+  # Fleet serving TLS — Fleet refuses to boot its listener without the client CA
+  openssl ecparam -name prime256v1 -genkey -noout -out fleet.key
+  openssl req -new -key fleet.key -subj "/CN=weftplane-fleet" -out fleet.csr
+  printf 'subjectAltName=DNS:weftplane-fleet,DNS:weftplane-fleet.weftplane.svc,DNS:weftplane-fleet.weftplane.svc.cluster.local\n' > fleet-san.cnf
+  openssl x509 -req -in fleet.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out fleet.crt -days 3650 -extfile fleet-san.cnf
+  kubectl -n weftplane create secret generic fleet-tls \
+    --from-file=tls.crt=fleet.crt --from-file=tls.key=fleet.key --from-file=ca.crt=ca.crt
+  ```
 
   ```sh
   kubectl -n weftplane create secret generic weftplane-fleet-signing-key \
@@ -356,13 +396,68 @@ shared ingest-token Secret. At minimum, stage per component:
   signs, Gate verifies (§10).
 - **Lens** — database DSN; `queryTokens` and `cursorKey` values (the
   9443 query listener never opens without both).
+
+  ```sh
+  kubectl -n weftplane create secret generic lens-db \
+    --from-literal=dsn='postgres://wp_lens:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+  ```
 - **Gateway** — `agentTls` secret (8443), the **`internalTls` trio
   (9443 — required, see §6.7)**, Gate client cert + Gate serving CA,
   database credentials, lease keys, provider keys (`wp-{workspace}-{provider}`
   Secrets in the `keysNamespace`, default `weftplane-keys`).
+
+  ```sh
+  # gateway→gate client leaf (CN sa/gateway — Gate's policyClients pins it)
+  openssl ecparam -name prime256v1 -genkey -noout -out gateway-gate.key
+  openssl req -new -key gateway-gate.key -subj "/CN=sa\/gateway" -out gateway-gate.csr
+  openssl x509 -req -in gateway-gate.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out gateway-gate.crt -days 3650
+  kubectl -n weftplane create secret generic gateway-gate-client \
+    --from-file=tls.crt=gateway-gate.crt --from-file=tls.key=gateway-gate.key
+  kubectl -n weftplane create secret generic gate-serving-ca --from-file=ca.crt=ca.crt
+
+  # serving leaf for BOTH listeners — 8443 (agents) and 9443 (internal mTLS);
+  # add any external names/IPs agents dial through your exposure
+  openssl ecparam -name prime256v1 -genkey -noout -out gateway.key
+  openssl req -new -key gateway.key -subj "/CN=weftplane-gateway" -out gateway.csr
+  printf 'subjectAltName=DNS:weftplane-gateway,DNS:weftplane-gateway.weftplane.svc,DNS:weftplane-gateway.weftplane.svc.cluster.local\n' > gateway-san.cnf
+  openssl x509 -req -in gateway.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out gateway.crt -days 3650 -extfile gateway-san.cnf
+  kubectl -n weftplane create secret generic gateway-agent-tls \
+    --from-file=tls.crt=gateway.crt --from-file=tls.key=gateway.key
+  kubectl -n weftplane create secret generic gateway-internal-tls \
+    --from-file=tls.crt=gateway.crt --from-file=tls.key=gateway.key
+  kubectl -n weftplane create secret generic gateway-internal-ca --from-file=ca.crt=ca.crt
+
+  kubectl -n weftplane create secret generic gateway-db-creds \
+    --from-literal=username=wp_gateway --from-literal=password='<strong-password>'
+
+  # lease signing key (ES256) — current.pem
+  openssl ecparam -name prime256v1 -genkey -noout -out current.pem
+  kubectl -n weftplane create secret generic gateway-lease-keys --from-file=current.pem=current.pem
+  ```
 - **Console** — Lens query-token Secret (key `lens-query-token`).
+
+  ```sh
+  kubectl -n weftplane create secret generic lens-query-token \
+    --from-literal=lens-query-token='<query-token>'
+  ```
 - **Studio** — database DSN, TLS secret (`tls.crt`, `tls.key`), and the
   `sa/studio` service-principal credential (key `credential`).
+
+  ```sh
+  openssl ecparam -name prime256v1 -genkey -noout -out studio.key
+  openssl req -new -key studio.key -subj "/CN=weftplane-studio" -out studio.csr
+  printf 'subjectAltName=DNS:weftplane-studio,DNS:weftplane-studio.weftplane.svc,DNS:weftplane-studio.weftplane.svc.cluster.local\n' > studio-san.cnf
+  openssl x509 -req -in studio.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out studio.crt -days 3650 -extfile studio-san.cnf
+  kubectl -n weftplane create secret generic studio-tls \
+    --from-file=tls.crt=studio.crt --from-file=tls.key=studio.key
+  kubectl -n weftplane create secret generic studio-db \
+    --from-literal=url='postgres://wp_studio:<strong-password>@<postgres-host>:5432/postgres?sslmode=require'
+  # sa/studio service-principal credential — mint once, register it with Core
+  # (Studio runs in its not-configured posture until Core knows it)
+  printf '%s' "$(openssl rand -hex 24)" > studio-credential.txt
+  kubectl -n weftplane create secret generic studio-principal \
+    --from-file=credential=studio-credential.txt
+  ```
 - **Agent** — bootstrap-token Secret and the platform-CA ConfigMap (both
   created by cluster registration, §8), plus a PVC-backed StorageClass
   for its credential.
@@ -938,7 +1033,7 @@ kubectl -n weftplane-infra port-forward svc/weftplane-oci-backend 5000:5000 &
 mkdir smoke-img && cd smoke-img
 printf 'smoke\n' > pass
 printf 'FROM scratch\nCOPY pass /\n' > Dockerfile
-docker login localhost:5000 -u registry-user -p '<backend-password>'
+printf '%s' '<backend-password>' | docker login localhost:5000 -u registry-user --password-stdin
 docker build -t localhost:5000/smoke-agent:v0.1.0 .
 docker push localhost:5000/smoke-agent:v0.1.0
 DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' localhost:5000/smoke-agent:v0.1.0 | cut -d@ -f2)
@@ -953,6 +1048,10 @@ plain-HTTP backend):
 COSIGN_PASSWORD='' cosign sign --key cosign.key \
   --allow-insecure-registry "localhost:5000/smoke-agent@${DIGEST}"
 ```
+
+`COSIGN_PASSWORD=''` keeps the smoke keypair passphrase-free for
+convenience; production keys should be passphrase-protected and the
+passphrase delivered via the secret store, never argv.
 
 **3. Apply the definition and the release.** `spec.instructions` is an
 **object** — exactly one of `inline`, `artifactRef`, or `configMapRef`;
@@ -990,11 +1089,14 @@ spec:
     version: "0.1.0"
 ```
 
-The Operator renders the release, Gate evaluates and stamps
-`PolicyCompliant` on the CR status, and the release then appears in
-`wftctl get agents`. Until the stamp lands, the release sits at
-`PolicyBlocked` — "waiting for a policy gate decision
-(PolicyCompliant absent)" — which is the
+The Operator admits the release and reports its status; Gate evaluates
+and stamps `PolicyCompliant` on the CR status, and the release appears
+in `wftctl get agents`. Rendering the release into a runtime object
+needs an adapter enabled on the Operator — with none (the default) its
+`SyncFailed` condition carries `AdapterMissing`, while admission,
+stamping, and listing still work (Administration §4.5). Until the stamp
+lands, the release sits at `PolicyBlocked` — "waiting for a policy gate
+decision (PolicyCompliant absent)" — which is the
 [Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)
 checklist, not a hang.
 

@@ -268,6 +268,9 @@ is a Secret update.
 
 ## 4. Installation
 
+Every Secret named in these commands is created in
+[Installation §5](installation.md#5-secrets-to-stage-before-install).
+
 ### 4.1 Tag semantics
 
 Charts and images live in the same GHCR org but in different tag
@@ -417,6 +420,13 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
   digest-pinned (`name@sha256:<64-hex>`). The kagent Substrate
   controller is an external prerequisite the chart does not install
   (installed separately, e.g. via the kagent CLI).
+- **Runtime adapters.** The release controller needs an adapter; with
+  none enabled (the default) every AgentRelease fails closed with
+  `AdapterMissing`. Enable `adapters.kagent.enabled=true` (plus
+  `adapters.kagent.gatewayEndpoint=<gateway endpoint>` for
+  `provider: Gateway` profiles, and `adapters.kagent.workerPool.*`
+  digest-pinned) for kagent-backed runtimes; admission, stamping, and
+  listing work without one.
 - `watchNamespaces` empty (default) means cluster-scoped. Setting it
   switches to namespaced RBAC, and the list **must** include the
   release namespace or the render fails.
