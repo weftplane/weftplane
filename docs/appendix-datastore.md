@@ -119,6 +119,9 @@ percent-decode it, so a pre-created password must be URL-safe: reserved
 characters (`@`, `:`, `/`, `%`, `?`, `#`) must not appear unencoded, and a
 password that needs percent-encoding will not match the role password the
 hook sets. Chart-minted passwords are 32-byte hex and always URL-safe.
+Pre-created DSNs must use the `postgres://` scheme; the hook rejects
+`postgresql://` (or any other scheme) with
+`existing secret/… is not a postgres:// DSN`.
 
 ```sh
 # Write the DSN to a 0600 file so the password never appears in argv:

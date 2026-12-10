@@ -994,13 +994,16 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   verify the server certificate). A managed instance that requires
   `verify-full` (certificate-chain verification) — or that the hook was
   pointed at with the wrong mode — rejects them.
-- **Fix:** set `externalDatabase.sslmode` to the mode the instance requires,
-  or pre-create the DSN Secrets **before** install with TLS-bearing DSNs
-  (`verify-full` plus a mounted CA). The hook creates only absent Secrets
-  and reuses the passwords it finds; pre-created passwords must be URL-safe
-  because the hook does not percent-decode them. Also point `gateway.postgres.host` at
-  the managed host — otherwise the Gateway tries the non-existent embedded
-  `weftplane-postgres`. See [the datastore appendix](appendix-datastore.md).
+- **Fix:** set `externalDatabase.sslmode` to `require` when the instance
+  encrypts without certificate verification (use `disable` only for a
+  plaintext database). For `verify-full`, pre-create the DSN Secrets
+  **before** install with a `postgres://` DSN and the CA mounted in the
+  client configuration — the hook writes no `sslrootcert`. The hook creates
+  only absent Secrets and reuses the passwords it finds; pre-created
+  passwords must be URL-safe because the hook does not percent-decode them.
+  Also point `gateway.postgres.host` at the managed host — otherwise the
+  Gateway tries the non-existent embedded `weftplane-postgres`. See
+  [the datastore appendix](appendix-datastore.md).
 
 ### OCI backend auth fails with 401 despite correct-looking credentials
 
