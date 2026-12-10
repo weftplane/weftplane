@@ -1,0 +1,131 @@
+{{- /*
+Umbrella Ingress resources.
+
+One Ingress is rendered per enabled public component (console, core, registry,
+gateway and — only when studio.enabled — studio). Lens, Gate, Fleet and the
+Operator stay cluster-internal and never get an Ingress.
+
+Nothing renders unless ingress.enabled is true.
+
+Host resolution: ingress.hosts.<component> when set, otherwise
+<component>.<ingress.domain>.
+
+Controller-aware annotations: presets are only added when ingress.className is
+"nginx" or "alb". For istio, traefik or a cluster-default class we cannot
+identify, only user-supplied annotations are rendered.
+
+Studio serves TLS in-cluster on port 9447, so the controller must speak HTTPS to
+the backend:
+  * nginx / ALB — handled automatically via backend-protocol annotations below.
+  * istio — requires a DestinationRule (trafficPolicy tls mode SIMPLE) for the
+    studio Service; this chart does NOT render one. Add it in your own
+    manifests before exposing studio through an istio gateway.
+  * an unidentifiable cluster-default controller — set the appropriate
+    backend-protocol annotation via ingress.services.studio.annotations.
+
+ALB defaults: every public Ingress gets alb.ingress.kubernetes.io/target-type=ip
+and alb.ingress.kubernetes.io/scheme=internet-facing. Override them per service
+under ingress.services.<svc>.annotations — user annotations are merged last and
+win over the presets.
+*/ -}}
+{{- $values := fromYaml (toYaml .Values) }}
+{{- if dig "ingress" "enabled" false $values }}
+{{- $ing := dig "ingress" (dict) $values }}
+{{- $class := dig "className" "" $ing | default "" }}
+{{- $domain := dig "domain" "" $ing | default "" }}
+{{- $tlsEnabled := dig "tls" "enabled" false $ing }}
+{{- $tlsSecret := dig "tls" "secretName" "" $ing | default "" }}
+{{- $cmEnabled := dig "certManager" "enabled" false $ing }}
+{{- $cmIssuer := dig "certManager" "clusterIssuer" "" $ing | default "" }}
+{{- $gatewayAgentTLS := dig "gateway" "agentTls" "secretName" "" $values | default "" }}
+{{- $components := list
+      (dict "key" "console" "service" (dig "console" "fullnameOverride" "weftplane-console" $values) "port" 80 "enabled" (dig "console" "enabled" false $values))
+      (dict "key" "core" "service" (dig "core" "fullnameOverride" "weftplane-core" $values) "port" 8081 "enabled" (dig "core" "enabled" false $values))
+      (dict "key" "registry" "service" (dig "registry" "fullnameOverride" "weftplane-registry" $values) "port" 8080 "enabled" (dig "registry" "enabled" false $values))
+      (dict "key" "gateway" "service" (dig "gateway" "fullnameOverride" "weftplane-gateway" $values) "port" 8443 "enabled" (dig "gateway" "enabled" false $values))
+      (dict "key" "studio" "service" (dig "studio" "fullnameOverride" "weftplane-studio" $values) "port" 9447 "enabled" (dig "studio" "enabled" false $values))
+}}
+{{- range $c := $components }}
+{{- if $c.enabled }}
+{{- if dig "services" $c.key "enabled" true $ing }}
+{{- $host := dig "hosts" $c.key "" $ing | default "" }}
+{{- if not $host }}
+{{- $host = printf "%s.%s" $c.key $domain }}
+{{- end }}
+{{- $annotations := dict }}
+{{- if eq $class "nginx" }}
+{{- if eq $c.key "registry" }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-body-size" "0" }}
+{{- else if eq $c.key "gateway" }}
+{{- if $gatewayAgentTLS }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/backend-protocol" "HTTPS" }}
+{{- end }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600" }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-buffering" "off" }}
+{{- else if eq $c.key "studio" }}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/backend-protocol" "HTTPS" }}
+{{- end }}
+{{- else if eq $class "alb" }}
+{{- if eq $c.key "studio" }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/backend-protocol" "HTTPS" }}
+{{- else if and (eq $c.key "gateway") $gatewayAgentTLS }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/backend-protocol" "HTTPS" }}
+{{- else }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/backend-protocol" "HTTP" }}
+{{- end }}
+{{- if eq $c.key "gateway" }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/load-balancer-attributes" "idle_timeout.timeout_seconds=3600" }}
+{{- end }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/target-type" "ip" }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/scheme" "internet-facing" }}
+{{- end }}
+{{- if $cmEnabled }}
+{{- $_ := set $annotations "cert-manager.io/cluster-issuer" $cmIssuer }}
+{{- end }}
+{{- range $k, $v := (dig "annotations" (dict) $ing) }}
+{{- $_ := set $annotations $k $v }}
+{{- end }}
+{{- range $k, $v := (dig "services" $c.key "annotations" (dict) $ing) }}
+{{- $_ := set $annotations $k $v }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $c.service }}-ingress
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: {{ $c.key }}
+  {{- if $annotations }}
+  annotations:
+    {{- range $k, $v := $annotations }}
+    {{ $k | quote }}: {{ $v | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  {{- if $class }}
+  ingressClassName: {{ $class | quote }}
+  {{- end }}
+  {{- if $tlsEnabled }}
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ $tlsSecret | default (printf "%s-tls" $host) | quote }}
+  {{- end }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $c.service }}
+                port:
+                  number: {{ $c.port }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

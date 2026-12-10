@@ -1,11 +1,14 @@
 # Weftplane Platform Administration
 
-This guide covers installing, configuring, and operating the Weftplane
-platform on a Kubernetes cluster you control. It is cluster-agnostic:
-every values key, secret key, and default below was verified against the
-published component Helm charts. For the linear, copy-pasteable install
-walkthrough, see [Installation](installation.md) — this page is the
-reference.
+This guide is the reference for installing, configuring, and operating the
+Weftplane platform on a Kubernetes cluster you control. The supported install
+is the **one-command umbrella chart** — it deploys the whole stack, an
+embedded PostgreSQL datastore, an embedded OCI registry, and Ingress in one
+release. Every value, secret, and default below was verified against the
+published charts. For the linear, copy-pasteable walkthrough, see
+[Installation](installation.md); for day-1 application configuration
+(workspaces, agents, telemetry, policy packs), see
+[Configuration](configuration.md).
 
 Policy references:
 
@@ -28,23 +31,23 @@ model and tool traffic, and metering the result.
 
 ### Component map
 
-| Component | Chart (`oci://ghcr.io/weftplane/<chart>`) | Role |
-|---|---|---|
-| Core | `weftplane-core` | REST API server: workspaces, IAM, orchestration hub for the other services, **and the Weft Agent control-stream hub (port 9443)** |
-| Registry | `weftplane-registry` | Artifact storage (OCI), search, curation, referral validation |
-| Operator | `weftplane-operator` | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
-| Gate | `weftplane-gate` | Policy engine: fail-closed admission, approvals, hash-chained audit |
-| Fleet | `weftplane-fleet` | Multi-cluster placement and staged rollouts with abort |
-| Agent | `weftplane-agent` | Runs in each workload cluster; egress-only connection to the management plane |
-| Gateway | `weftplane-gateway` | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
-| Lens | `weftplane-lens` | Usage/telemetry ingest and query API |
-| Console | `weftplane-console` | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
-| Studio | `weftplane-studio` | Agent authoring studio (drafts, evalsets, runs, grading) — optional add-on, no deploy/inference critical path |
-| Umbrella | `weftplane` | Skeleton chart — declares no dependencies and installs no resources |
+| Component | Chart (`oci://ghcr.io/weftplane/<chart>`) | Version | Role |
+|---|---|---|---|
+| Umbrella | `weftplane` | 1.1.0 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
+| Core | `weftplane-core` | 1.0.5 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
+| Registry | `weftplane-registry` | 1.0.2 | Artifact storage (OCI), search, curation, referral validation |
+| Operator | `weftplane-operator` | 1.0.2 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
+| Gate | `weftplane-gate` | 1.0.4 | Policy engine: fail-closed admission, approvals, hash-chained audit |
+| Fleet | `weftplane-fleet` | 1.0.2 | Multi-cluster placement and staged rollouts with abort |
+| Gateway | `weftplane-gateway` | 1.0.1 | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
+| Lens | `weftplane-lens` | 1.0.1 | Usage/telemetry ingest and query API |
+| Console | `weftplane-console` | 1.0.5 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
+| Studio | `weftplane-studio` | 1.0.1 | Agent authoring studio (drafts, evalsets, runs, grading) — optional, **disabled by default**, no deploy/inference critical path |
+| Agent | `weftplane-agent` | 1.0.2 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
 
 The CLI (`wftctl`) ships as a release binary, not a chart. Fleet and the
 Agent are two charts from the same repository (`charts/fleet` and
-`charts/agent`).
+`charts/agent`); the Agent is installed separately in workload clusters.
 
 ### How traffic flows
 
@@ -70,8 +73,7 @@ Agent initiates all connectivity.
 
 ### Listener ports
 
-Plan firewall and NetworkPolicy rules around these (all
-chart-verified):
+Plan firewall and NetworkPolicy rules around these (all chart-verified):
 
 | Component | Port | Purpose |
 |---|---|---|
@@ -80,7 +82,7 @@ chart-verified):
 | Registry | 8080 | HTTP API (TLS when `tls.secretRef` is set) |
 | Gate | 8081 | Ops API (approvals, audit, policy) |
 | Gate | 9443 | Admission webhook + eval/audit mTLS surface |
-| Gateway | 8443 | Agent-facing (token-auth TLS) |
+| Gateway | 8443 | Agent-facing (token-auth; plaintext in-cluster by default — set `gateway.agentTls.secretName` to serve TLS) |
 | Gateway | 9443 | Internal mTLS — **mTLS-only: the pod fails fast unless the full `internalTls` trio is configured** |
 | Gateway | 8081 | Ops |
 | Fleet | 9443 | Internal TLS API (Core's spoke connection) |
@@ -90,8 +92,18 @@ chart-verified):
 | Lens | 9443 | Query API (mTLS-free but token-gated; opens only when configured) |
 | Lens | 8081 | Ops |
 | Studio | 9447 | TLS REST API (+ `/openapi.json`) |
-| Studio | 8082 | Ops (`/healthz`, `/readyz`, `/metrics`) — the only unauthenticated surfaces |
-| Console | — | Served through the ingress (or port-forward) |
+| Studio | 8082 | Ops (`/healthz`, `/readyz`, `/metrics`) — unauthenticated |
+| Postgres (embedded) | 5432 | `weftplane-postgres` Service; ClusterIP only |
+| OCI registry (embedded) | 5000 | `weftplane-oci` Service; ClusterIP only, anonymous |
+| Ingress | 80/443 | Fronts console (80), core (8081), gateway (8443), studio (9447 when enabled); the registry route (8080) is off by default |
+
+Console is served through the Ingress (or a port-forward). No NodePorts are
+created by default.
+
+Unauthenticated surfaces are Core's `/healthz` and `/readyz`, the Registry
+API when its Ingress is enabled (off by default — see §4.4), Studio's ops
+port, and Lens/Gate ops endpoints as applicable. Keep them internal or
+restrict them at the edge.
 
 ## 2. Prerequisites
 
@@ -101,10 +113,16 @@ chart-verified):
   (1.33–1.35) is the supported claim; the charts declare no
   `kubeVersion` constraint, so Helm will not stop you from installing
   elsewhere.
-- **Helm 3.8+** (OCI registry support).
-- **Postgres 14+** reachable from the cluster. Core, Registry, Gate,
-  Lens, and the Gateway each take a DSN (the Gateway's is for its
-  durable usage outbox).
+- **Helm 3.8+** (OCI registry support). Helm 4 installs the chart; when
+  setting JSON-valued keys (`lens.queryTokens`, `lens.otlpBindings`), use a
+  values file rather than `--set`/`--set-json` (see
+  [Configuration §3](configuration.md#3-lens-telemetry)).
+- **PostgreSQL** — the umbrella ships an embedded `postgres:17.6-alpine`
+  StatefulSet by default, so you do not need to provision one for a
+  default install. To use a managed database, it must be PostgreSQL 14+ and
+  reachable from the release namespace (see §3.2). A complete reference
+  deployment (TLS-enabled StatefulSet, role SQL, self-hosted OCI backend) is
+  in [the appendix](appendix-datastore.md).
 - **Access to `ghcr.io/weftplane`.** Charts and images are published to
   `ghcr.io/weftplane` and pull **anonymously** — the org is public, so
   no `helm registry login` or image-pull credentials are needed unless
@@ -123,8 +141,10 @@ chart-verified):
   binary printing `dev` is not a release build.
 - **Sizing baseline** (single-cluster topology, from the platform design
   doc): control-plane services idle around ≤ 4 vCPU / 8 GiB combined;
-  Postgres 2 vCPU / 8 GiB. Telemetry is the dominant load at scale.
-  Chart resource defaults are listed in §4.12.
+  Postgres 2 vCPU / 8 GiB. The embedded datastore adds its own requests
+  (Postgres 100m/256Mi → 1 CPU/1Gi; registry 50m/64Mi → 500m/512Mi).
+  Telemetry is the dominant load at scale. Chart resource defaults are
+  listed in §4.5.
 
 Deployment topologies: T0 (local kind dev — see the umbrella repo's
 `make local-up`, not this guide), T1 (all components in one cluster),
@@ -133,76 +153,139 @@ T3 (T2 with externalized datastores). This guide targets T1–T3.
 
 ## 3. Datastores and secrets
 
-### 3.1 Datastore provisioning
+### 3.1 Embedded datastore (default)
 
-Charts never take a database password as a plain value — every DSN is
-supplied through a Secret. Provision Postgres (and, optionally, a
-ClickHouse datastore and an OCI registry backend) **before** installing
-the charts:
+With the default values, the umbrella installs:
 
-1. **Roles.** Each component gets its own login role; no component
-   writes to another's schema. Component bootstraps run DDL at startup
-   (schemas and tables), so the app roles need **object ownership**: a
-   `NOLOGIN` owner role (`wp_ddl`) that every app role inherits via
-   `IN ROLE wp_ddl`, plus **`GRANT CREATE ON DATABASE`** — a plain
-   `GRANT ALL` on objects is not enough for bootstrap DDL:
+- **PostgreSQL 17.6-alpine** as StatefulSet `weftplane-postgres` (Service
+  `weftplane-postgres:5432`), with `POSTGRES_DB=weftplane`,
+  `POSTGRES_USER=postgres`, a generated password in Secret
+  `weftplane-postgres-auth` (key `postgres-password`), and an 8Gi `data`
+  PVC on the cluster default StorageClass. Single replica; no HA.
+- **OCI registry 2.8.3** as Deployment `weftplane-oci` (Service
+  `weftplane-oci:5000`), anonymous, with a 10Gi PVC on the default
+  StorageClass. Single replica.
 
-   ```sql
-   CREATE ROLE wp_ddl NOLOGIN;
+Both are ClusterIP-only and never exposed by the Ingress. Resize or pin
+storage with `postgresql.persistence.*` and `ociRegistry.persistence.*`; set
+`persistence.enabled=false` only for disposable dev installs. The embedded
+datastore is not an HA posture — for production, use an external managed
+Postgres and OCI backend (§3.2) or run your own highly available instances.
+Full details and reference manifests are in
+[the datastore appendix](appendix-datastore.md).
 
-   CREATE ROLE wp_core     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
-   CREATE ROLE wp_gate     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
-   CREATE ROLE wp_registry LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
-   CREATE ROLE wp_lens     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
-   CREATE ROLE wp_gateway  LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
-   -- Studio owns the `studio` schema; CREATEROLE lets its migration provision
-   -- the `studio` NOLOGIN role on first boot. Provision it only if you run Studio.
-   CREATE ROLE wp_studio   LOGIN CREATEROLE PASSWORD '<strong-password>' IN ROLE wp_ddl;
+### 3.2 External datastore
 
-   GRANT CREATE ON DATABASE postgres TO wp_core, wp_gate, wp_registry, wp_lens, wp_gateway, wp_studio;
-   ```
+**PostgreSQL.** Disable the embedded datastore and point the platform at a
+managed instance:
 
-   (The example uses the default `postgres` database with one schema per
-   component; any single database works as long as each role gets
-   `CREATE` on it.)
+```sh
+--set postgresql.enabled=false \
+--set externalDatabase.enabled=true \
+--set externalDatabase.host=my-db.example.com \
+--set externalDatabase.adminSecret=my-db-admin \
+--set gateway.postgres.host=my-db.example.com
+```
 
-2. **ClickHouse.** The reference install provisions a ClickHouse
-   datastore alongside Postgres. No released chart consumes ClickHouse —
-   Lens stores telemetry in Postgres (§3.1 table below) and a columnar
-   store is a design-direction item — so this datastore is optional
-   forward-looking infrastructure.
+The admin Secret (`externalDatabase.adminSecret`, keys
+`externalDatabase.adminUsernameKey`/`adminPasswordKey`, default
+`username`/`password`) must hold a superuser, or a role that owns the target
+database and holds `CREATEROLE`; the hook creates the `wp_*` roles, schemas,
+and extensions. The `citext` and `pg_trgm` extensions must be installable by
+that admin. The Gateway composes its own DSN, so also point
+`gateway.postgres.host` (and `gateway.postgres.database` if not
+`weftplane`) at the same instance.
 
-3. **OCI registry backend.** For `backend.kind=distribution`, protect
-   the backend with **bcrypt** htpasswd only: `apr1` hashes silently
-   fail auth (`401`), and the `registry:2` image ships no `htpasswd`
-   binary — generate the bcrypt entry with Postgres `pgcrypto`
-   (`SELECT 'user:' || crypt('<password>', gen_salt('bf', 12));`) or
-   any bcrypt tool, and mirror the credentials into the Registry chart's
-   `backend.existingSecret` (keys `backend-username`,
-   `backend-password`).
+The DB-bootstrap hook writes DSNs with `sslmode=disable`. For a managed
+database that requires TLS, pre-create the DSN Secrets with your TLS DSNs
+before install; the hook creates only absent Secrets and reuses the
+passwords it finds. See
+[the datastore appendix](appendix-datastore.md) for the TLS DSN guidance and
+the full contract.
 
-4. **Registry migrations.** Apply `migrations/001_registry_schema.sql`
-   and `002_idempotency.sql` from the weftplane-registry repo before
-   first use — the server does not self-apply them.
+**OCI backend.** Set `ociRegistry.enabled=false` and point the Registry
+component at an external OCI-compliant registry:
 
-### 3.1.1 Per-service DSNs
+```sh
+--set ociRegistry.enabled=false \
+--set registry.backend.kind=distribution \
+--set registry.backend.url=https://my-registry.example.com \
+--set registry.backend.existingSecret=registry-backend
+```
 
-Each service owns its own schema and its own DSN; no service writes to
-another's schema. All DSNs are supplied through Secrets — the charts
-never take a database password as a plain value.
+The Secret carries `backend-username` and `backend-password` (omit it for an
+anonymous backend). Self-hosted `registry:2` backends need a **bcrypt**
+htpasswd entry — `apr1` silently fails auth and the image ships no
+`htpasswd` binary.
 
-| Service | Chart value | Secret key | Notes |
-|---|---|---|---|
-| Core | `database.existingSecret` | `url` | Chart default secret name `weftplane-core-db` |
-| Gate | `postgres.existingSecret` | `url` | A configured-but-unreachable Postgres fails Gate's startup — see §7.1 |
-| Registry | `postgres.existingSecret` | `dsn` | Apply the migrations under `migrations/` (see §3.1) before first use — the server does not self-apply |
-| Lens | `database.url` / `database.urlSecret` | `dsn` | Set exactly one; if both are set, `database.url` takes precedence and `urlSecret` is ignored — the render fails only when neither is set |
-| Gateway | `postgres.host` + `postgres.credentialsSecret` | `username`, `password` | Credentials Secret is required whenever `postgres.host` is set |
+### 3.3 Database contract created by the hook
 
-Use TLS-carrying DSNs in production (`sslmode` values that disable
-encryption are dev-grade).
+The post-install/post-upgrade Job `weftplane-db-bootstrap` waits for
+`pg_isready` (default 600 seconds), creates the database if absent, and
+applies an idempotent contract:
 
-### 3.2 In-memory seams
+| Item | Created |
+|---|---|
+| Login roles | `wp_core`, `wp_gate`, `wp_gateway`, `wp_lens`, `wp_registry`, `wp_studio` (LOGIN; `wp_studio` also `CREATEROLE`) and `studio` (NOLOGIN) |
+| Schemas (owner) | `iam` + `events` (`wp_core`), `gate` (`wp_gate`), `gateway` (`wp_gateway`), `lens` (`wp_lens`), `registry` (`wp_registry`), `studio` (`wp_studio`) |
+| Grants | `CONNECT, CREATE` on the database for each `wp_*` role; `USAGE, CREATE` on each component's own schema; `USAGE` on `studio` for the `studio` role |
+| Extensions | `citext` and `pg_trgm`, as the admin |
+| DSN Secrets | `weftplane-core-db` (`url`), `gate-db` (`url`), `lens-db` (`dsn`), `registry-db` (`dsn`), `studio-db` (`url`), `gateway-db-creds` (`username=wp_gateway`, `password`) — created only when absent, with passwords reused from existing secrets |
+| Registry migrations | `files/registry-migrations/001_registry_schema.sql` and `002_idempotency.sql`, applied as `wp_registry` |
+
+`studio-db` is created only when Studio is enabled. The hook validates that
+an existing DSN's user matches the role it expects, and aborts rather than
+silently rewriting credentials.
+
+### 3.4 Secrets created by the bootstrap hooks
+
+The pre-install/pre-upgrade Job `weftplane-secret-bootstrap` creates the
+platform CA, server/client certificates, signing keys, and random tokens.
+It creates each Secret **only when absent** — it never overwrites an
+existing one, so `helm upgrade` is idempotent. The CA is valid for 3650 days
+and certificates for 825 days (values
+`bootstrap.secretBootstrap.caValidityDays`/`certValidityDays`). The hook uses
+`alpine/k8s:1.31.4` (kubectl) and `alpine/openssl:3.5.10` (openssl).
+
+| Secret | Keys | Consumed by |
+|---|---|---|
+| `weftplane-platform-ca` | `ca.crt`, `ca.key` | Trust anchor; also distributed to workload clusters as the hub CA |
+| `core-tls` | `tls.crt`, `tls.key`, `ca.crt` | Core internal listener (`core.tls.existingSecret`); `ca.crt` verifies `sa/gate` |
+| `gate-serving-tls` | `tls.crt`, `tls.key`, `ca.crt` | Gate serving + webhook CA (`gate.tls.secretName`; `ca.crt` is the client CA) |
+| `gateway-internal-tls` | `tls.crt`, `tls.key` | Gateway 9443 server cert |
+| `gateway-internal-client-ca` | `ca.crt` | Gateway 9443 client CA |
+| `fleet-tls` | `tls.crt`, `tls.key`, `ca.crt` | Fleet internal API (`fleet.apiTLS.existingSecret`) |
+| `studio-tls` | `tls.crt`, `tls.key` | Studio 9447 — **created only when `studio.enabled=true`** |
+| `gate-core-client` | `tls.crt`, `tls.key` (CN `sa/gate`) | Gate → Core client (`gate.core.tls.existingSecret`) |
+| `core-client-ca` | `ca.crt` | Core's client-CA bundle (`gate.core.tls.clientCASecret`) |
+| `gate-serving-ca` | `ca.crt` | Gateway's Gate-serving CA (`gateway.gate.caSecret`) |
+| `gateway-gate-client` | `tls.crt`, `tls.key` (CN `sa/gateway`) | Gateway → Gate client (`gateway.gate.clientCertSecret`) |
+| `core-spoke-clients` | `CORE_GATE_CLIENT_CERT`, `CORE_GATE_CLIENT_KEY`, `CORE_GATE_CA`, `CORE_FLEET_CLIENT_CERT`, `CORE_FLEET_CLIENT_KEY`, `CORE_FLEET_CA` (CN `sa/core`) | Core's `extraEnvSecrets` |
+| `core-agent-ca` | `CORE_AGENT_CA_CERT`, `CORE_AGENT_CA_KEY` | Agent-issuing intermediate CA (Core's `extraEnvSecrets`) |
+| `weftplane-core-signing` | `pem`, `kid` (ES256) | Core signing (`core.signing.existingSecret`) |
+| `gateway-lease-keys` | `current.pem` | Gateway lease signing (`gateway.leaseKeys.secretName`) |
+| `weftplane-fleet-signing-key` | `cosign.key` (EC P-256) | Fleet signing (`fleet.signingKey.secretName`) |
+| `lens-ingest-token` | `token` | Shared usage-ingest token (Gateway reads it by name) |
+| `weftplane-postgres-auth` | `postgres-password` | Embedded Postgres (skipped when Postgres is disabled or `postgresql.auth.existingSecret` is set) |
+
+To reuse a pre-provisioned CA, set
+`bootstrap.secretBootstrap.platformCASecret` to a Secret holding `ca.crt`
+and `ca.key`; the hook signs the leaves with it instead of generating one.
+
+### 3.5 Secrets you still provide
+
+A few credentials are not generated by the hooks:
+
+| Secret | Keys | When |
+|---|---|---|
+| `studio-sp` | `credential` | After the first-run admin exists, before enabling Studio (§4.5, §6.1) |
+| Provider keys | `wp-{workspace}-{provider}` (labeled `weftplane.io/gateway-credential`, `workspace-id`) | Before runs can infer (§3.7) |
+| External DB admin | Keys named by `externalDatabase.adminUsernameKey`/`adminPasswordKey` | When `postgresql.enabled=false` |
+| External OCI backend | `backend-username`, `backend-password` | When `ociRegistry.enabled=false` and the backend needs auth |
+| Console Lens query token | `lens-query-token` (default key) | When you enable the Console's Lens integration (Configuration §3.2) |
+| Lens OTLP/query keys | `otlp-bindings`, `query-tokens`, `cursor-key` | Added to `lens-ingest-token` when you enable those surfaces (Configuration §3) |
+
+### 3.6 In-memory seams
 
 Several components degrade to in-memory state when their durable store
 is not configured. This is a deliberate dev posture — data is lost on
@@ -215,561 +298,329 @@ restart:
 | Gate | `postgres.existingSecret` unset | Approval and decision stores in-memory |
 | Gateway | `postgres.host` unset | Budget/metering state in-memory; the usage outbox is **not** durable |
 
-For production, configure the durable store for every component you
-expect to survive a restart.
+The umbrella wires all of these to the embedded datastore by default. For
+production, configure the durable store for every component you expect to
+survive a restart.
 
-### 3.3 Secrets philosophy and matrix
-
-Charts reference pre-provisioned Secrets; private key material is never
-rendered by a chart. Two exceptions are created by their owning
-component: Core writes the bootstrap Secret itself, and the Lens chart
-renders the shared ingest-token Secret.
-
-| Secret / ConfigMap | Created by | Keys | Consumed by |
-|---|---|---|---|
-| Core database | you | `url` | `database.existingSecret` (default `weftplane-core-db`) |
-| Core signing | you | `pem`, `kid` (ES256) | `signing.existingSecret` (default `weftplane-core-signing`) |
-| Core bootstrap | **Core** (first boot) | `token` | Single-use first-run admin token — §6.1 |
-| Core TLS | you | `tls.crt`, `tls.key`, `ca.crt` | `tls.existingSecret`; the client-CA key verifies `sa/gate` |
-| Core spoke clients | you | keys named as env vars: `CORE_GATE_CLIENT_CERT`, `CORE_GATE_CLIENT_KEY` (CN `sa/core` — Core dials Gate), `CORE_GATE_CA`, `CORE_AGENT_CA_CERT`, `CORE_AGENT_CA_KEY` (agent-issuing CA — hub registration fails without them), `CORE_FLEET_CLIENT_CERT`, `CORE_FLEET_CLIENT_KEY`, `CORE_FLEET_CA`; rotation keys `CORE_VERIFY_PEM_<kid>` | `extraEnvSecrets` (list of Secret names, exploded via `envFrom` — quote the bracket on the command line) |
-| Gate serving TLS | you | cert + key + a client-CA key (named by `tls.clientCAKey`) | `tls.secretName` |
-| Gate → Core client keypair | you | `tls.crt`, `tls.key` (CN `sa/gate`, signed by Core's client CA) | `core.tls.existingSecret` |
-| Core client-CA bundle | you | `ca.crt` | `core.tls.clientCASecret` |
-| Gate database | you | `url` | `postgres.existingSecret` |
-| Registry backend credentials | you | `backend-username`, `backend-password` | `backend.existingSecret` |
-| Registry TLS | you | `tls-cert`, `tls-key` | `tls.secretRef` |
-| Registry database | you | `dsn` | `postgres.existingSecret` |
-| Lens database | you | `dsn` | `database.urlSecret` |
-| Lens ingest token | **Lens chart** | `token` (plus `tokens`, `otlp-bindings`, `query-tokens`, `cursor-key` variants) | Shared with the Gateway by name (`lens-ingest-token`) |
-| Lens query tokens | you | supplied via `queryTokens` (rendered into the ingest Secret when `ingestToken.create=true`) | Gates the 9443 query listener |
-| Gateway agent TLS | you | `tls.crt`, `tls.key` | `agentTls.secretName` (8443) |
-| Gateway internal TLS + client CA | you | `tls.crt`, `tls.key`; client-CA key `ca.crt` | `internalTls.secretName`, `internalTls.clientCASecret` — **the trio is required: 9443 is mTLS-only and fails fast without it** |
-| Gateway → Gate client cert | you | `tls.crt`, `tls.key` (CN-only leaf, CN `sa/gateway`) | `gate.clientCertSecret` |
-| Gate serving CA | you | `ca.crt` | `gate.caSecret` |
-| Gateway database credentials | you | `username`, `password` | `postgres.credentialsSecret` |
-| Gateway lease keys | you | `current.pem` (plus `previous.pem` during rotation) | `leaseKeys.secretName` |
-| Provider keys | you | one Secret per (workspace, provider): `wp-{workspace}-{provider}` | Gateway provider vault, in the `keysNamespace` (default `weftplane-keys`) |
-| Fleet signing key | you | `cosign.key` | `signingKey.secretName` (default `weftplane-fleet-signing-key`) — **must exist before install**; the volume is always mounted |
-| Fleet TLS | you | `tls.crt`, `tls.key`, `ca.crt` | `apiTLS.existingSecret` — the client-CA key is required: Fleet refuses to boot its TLS listener without one |
-| Agent bootstrap Secret | you, from cluster registration (§6.3) | `token` | `cluster.bootstrapSecretRef` (default `weftplane-bootstrap`) |
-| Platform CA ConfigMap | you (out-of-band PKI distribution) | `ca.crt` | `hub.ca.configMapRef` (default `weftplane-platform-ca`) — verifies **Core's** serving cert (the agent hub runs in Core on 9443) |
-
-For `openssl` recipes that generate the private material above
-(signing keys, TLS leaves, CA bundles), see
-[Installation §4 — Generating key material](installation.md#4-generating-key-material).
-
-### 3.4 Provider keys
+### 3.7 Provider keys
 
 Model-provider credentials live in dedicated Secrets, one per
 (workspace, provider) pair, named `wp-{workspace}-{provider}` in the
-namespace given by the Gateway's `keysNamespace` value (default
-`weftplane-keys`), labeled `weftplane.io/gateway-credential` and
-`workspace-id`. The Gateway reads them at request time; rotating a key
-is a Secret update.
+namespace given by `gateway.keysNamespace` (default `weftplane-keys`),
+labeled `weftplane.io/gateway-credential` and `workspace-id`. The Gateway
+reads them at request time; rotating a key is a Secret update. A fresh
+install starts with none — add provider keys before runs can infer.
 
 ## 4. Installation
-
-Every Secret named in these commands is created in
-[Installation §5](installation.md#5-secrets-to-stage-before-install).
 
 ### 4.1 Tag semantics
 
 Charts and images live in the same GHCR org but in different tag
 spaces — this trips everyone eventually:
 
-- **Charts use bare semver:** `--version 1.0.2`. All chart package
-  names are the full repository names (`weftplane-core`, …,
-  `weftplane-console`, `weftplane-studio`); the Lens chart is
-  `weftplane-lens`. Components version independently — the current
-  per-chart set is tabled in
-  [Installation §1.1](installation.md#11-component-versions-current-release-set).
-- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.2`. Never
-  pull an image at bare `1.0.2` — that tag belongs to the chart. One
+- **Charts use bare semver:** `--version 1.1.0` for the umbrella, `1.0.5`
+  for Core, and so on. Chart package names are the full repository names
+  (`weftplane-core`, …, `weftplane-console`, `weftplane-studio`); the Lens
+  chart is `weftplane-lens`. Components version independently — the current
+  per-chart set is in §4.2.
+- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.5`. Never
+  pull an image at bare `1.0.5` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.5`); `weftplane-console` is the
-  chart only. The Studio chart's default image tag is `v1.0.0` — the
+  (`ghcr.io/weftplane/console:v1.0.5`); `weftplane-console` is the chart
+  only. The Studio chart 1.0.1's default image tag is `v1.0.0` — the
   Studio image has no `v1.0.1`.
 
 All images are multi-arch (linux/amd64 + linux/arm64).
 
-### 4.2 Install order
-
-Install in this order:
-
-1. **Registry** — no dependencies.
-2. **Gate** — needs Registry's URL (and Core's, for identity), and its
-   own database.
-3. **Operator** — CRDs must exist before any CR is applied.
-4. **Core** — needs Registry and Gate URLs.
-5. **Fleet** — needs Core's client identity; asserts Core connectivity
-   on startup (it is installable only alongside Core).
-6. **Agent** — needs the hub (**Core :9443**) reachable and a
-   registration token from Core (§6.3).
-7. **Lens** — independent; the Gateway consumes its ingest token.
-8. **Gateway** — needs Gate (policy) and Lens (usage ingest).
-9. **Console** — needs Core and (for dashboards) Lens.
-10. **Studio** (optional) — needs Core's URL (+ the Gateway for run/judge
-    surfaces).
-
-The umbrella chart (`oci://ghcr.io/weftplane/weftplane`) installs
-nothing and is not part of this flow.
-
-### 4.3 Registry
+### 4.2 One-command install
 
 ```sh
-helm install registry oci://ghcr.io/weftplane/weftplane-registry \
-  --version 1.0.2 -n weftplane \
-  --set backend.kind=distribution \
-  --set backend.url=<your-oci-backend-url> \
-  --set backend.existingSecret=registry-backend \
-  --set postgres.existingSecret=registry-db
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.1.0 \
+  -n weftplane-system --create-namespace
 ```
 
-- `backend.kind` is `memory` (default) or `distribution`. Production
-  needs `distribution` plus an OCI backend URL and credentials.
-- TLS is off by default (chart port 8080); set `tls.secretRef` (keys
-  `tls-cert`, `tls-key`) to enable it.
-- Apply the registry schema migration (§3.1) before relying on it.
+This installs, by default:
 
-### 4.4 Gate
+| Component | Chart version | Enabled |
+|---|---|---|
+| Core | 1.0.5 | yes |
+| Gate | 1.0.4 | yes |
+| Gateway | 1.0.1 | yes |
+| Lens | 1.0.1 | yes |
+| Registry | 1.0.2 | yes (backend → embedded `weftplane-oci`) |
+| Console | 1.0.5 | yes |
+| Fleet | 1.0.2 | yes |
+| Operator | 1.0.2 | yes |
+| Studio | 1.0.1 | **no** |
+| PostgreSQL (embedded) | `postgres:17.6-alpine` | yes |
+| OCI registry (embedded) | `registry:2.8.3` | yes |
+| Ingress | — | yes |
 
-```sh
-helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.4 -n weftplane \
-  --set fullnameOverride=weftplane-gate \
-  --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
-  --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
-  --set core.tls.existingSecret=gate-core-client \
-  --set core.tls.clientCASecret=core-client-ca \
-  --set tls.secretName=gate-serving-tls \
-  --set tls.clientCAKey=ca.crt \
-  --set webhook.enabled=true \
-  --set conditionWriter.clusterScoped=true \
-  --set roots.existingSecret=gate-roots \
-  --set roots.keyringFile=/etc/weftplane-gate/roots/keyring.pem \
-  --set roots.ociBackend=<your-oci-backend-url> \
-  --set roots.ociCredentialsSecret=gate-oci-creds \
-  --set policyClients=sa/gateway \
-  --set postgres.existingSecret=gate-db
-```
+The pre-install secret-bootstrap hook runs before the workloads; the
+post-install DB-bootstrap hook creates the database contract; and the
+`weftplane-gate-vwc-cabundle` hook (post-install, pre-upgrade, post-upgrade,
+and post-rollback) patches the Gate ValidatingWebhookConfiguration's
+`caBundle` from the bootstrap-created serving Secret (Helm's render-time
+lookup is empty on a first install). The pre-upgrade run syncs `caBundle`
+before Helm's server-side apply so CA rotation does not conflict.
+`helm install` waits for the hooks. Each component has an `enabled` flag
+(`core.enabled`, `gate.enabled`, `gateway.enabled`, `lens.enabled`,
+`registry.enabled`, `console.enabled`, `fleet.enabled`, `operator.enabled`,
+`studio.enabled`, `postgresql.enabled`, `ociRegistry.enabled`,
+`bootstrap.enabled`, `ingress.enabled`). Disabling a component also removes
+its DSN from the DB bootstrap.
 
-- **Fail-closed by design:** without `registry.url` every admission
-  decision denies; without the client-CA key on the serving secret,
-  Gate refuses eval/audit/approval traffic on 9443 (only the
-  cert-less webhook and `/healthz` answer).
-- **Chart-shipped admission webhook (gate >= 1.0.3).** With
-  `webhook.enabled=true` (default) and `tls.secretName` set, the chart
-  renders `weftplane-gate-policy.weftplane.io` as a regular resource:
-  CREATE/UPDATE on `agentreleases`, `agentdefinitions`, and
-  `mcpartifacts` in all namespaces, `failurePolicy: Fail`, posting to
-  `/admission` on the admission port. `caBundle` is copied from `ca.crt`
-  in the `tls.secretName` Secret — stage it **before** install. The owner
-  annotation `weftplane.io/webhook-owner: gate` identifies the config as
-  Gate-owned (design-gate §5.1) but is **not** the probe key. Gate >= 1.0.4
-  declares `sideEffects: NoneOnDryRun` and writes nothing on server-side
-  dry runs. Core's §7.9 enforcement-presence probe **always** lists all
-  ValidatingWebhookConfigurations, requiring one with `failurePolicy:
-  Fail` covering CREATE/UPDATE on `agents.weftplane.io/v1alpha1`
-  `agentreleases`; only the reachability leg varies. With `CORE_GATE_URL`
-  set (the documented install) it issues an HTTPS `GET <gate>:9443/healthz`
-  verified against `CORE_GATE_CA` when set (the decide-channel PEM;
-  **Core >= 1.0.5** accepts a PEM body or a mounted-Secret path, 1.0.4 a
-  PEM body only; Core <= 1.0.3 verifies against system roots, fails, and
-  reports enforcement absent). With `CORE_GATE_CA` empty or unparsable
-  the probe keeps the system-root client — verification fails, which is
-  fail-closed, never an insecure skip. With `CORE_GATE_URL` empty the
-  reachability leg is a TCP dial to the VWC's Service endpoint.
-  `core_policy_admission_present` is 1 only while the
-  probe passes; it runs at startup and every 5 minutes (restart the Core
-  pod, or wait, after an upgrade). While it fails, Core's own
-  AgentRelease-creating API refuses with 503
-  `policy-enforcement-absent` unless the **Core** chart sets
-  `config.policyEnforced: "false"` (`POLICY_ENFORCED`) — the standalone
-  bypass; set it as a **string** (values file `policyEnforced: "false"`,
-  or `--set-string config.policyEnforced=false`) because a bare
-  `--set config.policyEnforced=false` is a boolean and renders no env
-  var (silent no-op). The Operator's `policy.source: none` does not
-  change Core's refusal. Upgrading from <= 1.0.2 adds the VWC; an
-  out-of-band VWC of that name must be adopted, not deleted — annotate
-  `meta.helm.sh/release-name`/`release-namespace` and label
-  `app.kubernetes.io/managed-by: Helm` so `helm upgrade` can adopt it
-  (deleting first opens a fail-open admission window; see
-  [Installation §6.2](installation.md#62-gate)). `webhook.enabled=false`
-  is an escape hatch only for admission wired out-of-band.
-- **Resource names.** The gate chart's fullname helper renders
-  `<release>-<chart>` (release `gate` → `gate-weftplane-gate`), which
-  would miss every cross-chart URL — hence
-  `fullnameOverride=weftplane-gate`. Registry and Core pin their
-  fullname in-chart (`weftplane-registry` / `weftplane-core`), so those
-  references are release-name independent.
-- `conditionWriter.clusterScoped=true` is required for full-platform
-  installs — the default (`namespaces=[]`, clusterScoped false) renders
-  the writer ClusterRole with **no binding**, so releases in
-  operator-materialized `wp-sbx-*` namespaces never get
-  `PolicyCompliant` and park `PolicyBlocked`.
-- `policyClients` values are byte-exact Kubernetes service-account
-  principals (e.g. `sa/gateway`) and only mount when a client CA is
-  configured.
-- `gateServiceAccount` is a full principal string. Unset, the chart
-  computes it from the release namespace and the rendered ServiceAccount
-  name (`system:serviceaccount:<namespace>:<release>-weftplane-gate`),
-  so the pin matches the pod's identity under any release name or
-  namespace; set it explicitly only to pin a different identity.
-- Signature-verification policy rules additionally need the `roots`
-  block (cosign keyring, Rekor/Fulcio files, identity allowlist, OCI
-  pull credentials); rules that cannot be evaluated deny fail-closed —
-  so set `roots.existingSecret=gate-roots` (cosign `keyring.pem`),
-  `roots.keyringFile`, `roots.ociBackend`, and
-  `roots.ociCredentialsSecret=gate-oci-creds` as in the command.
+### 4.3 Namespace
 
-### 4.5 Operator
+The documented namespace is `weftplane-system`, and `--create-namespace`
+creates it. Service URLs use short in-namespace DNS names, so most defaults
+also work in another namespace; if you install elsewhere, set the
+namespace-dependent values together:
 
-```sh
-helm install operator oci://ghcr.io/weftplane/weftplane-operator \
-  --version 1.0.2 -n weftplane \
-  --set webhook.enabled=true \
-  --set policy.source=gate
-```
+- `console.networkPolicy.coreNamespace`
+- `fleet.networkPolicy.coreNamespace`
+- `gate.gateServiceAccount` (the full principal string)
+- `gateway.lens.ingestNamespace`
+- `gateway.postgres.networkNamespace`
+- `gateway.networkPolicy.gateCoreEgressNamespaces`
+- `gateway.networkPolicy.studioIngressNamespaces`
+- `studio.networkPolicy.allowedPeerNamespaces`
 
-- The chart ships the **nine** `agents.weftplane.io` CRDs
-  (`agentdefinitions`, `agentfleets`, `agentpolicies`, `agentprompts`,
-  `agentreleases`, `agentskills`, `agentworkflows`, `mcpartifacts`,
-  `sandboxruns`).
-- **Enable the validating webhook (`webhook.enabled=true`) for any
-  full-platform install.** It defaults off so the Operator can run
-  standalone. Chart 1.0.2 ships admission complete from `helm install`
-  alone: the serving-cert Secret and the ValidatingWebhookConfiguration
-  render as regular chart resources — no post-install hook, no
-  `kubectl` post-steps — with one rule per served path across **eight**
-  of the nine CRDs (`sandboxruns` is intentionally not webhook-gated —
-  no validator is registered for it) and `webhook.failurePolicy` from
-  values (default `Fail`).
-- The serving-cert Secret (`weftplane-operator-webhook-cert` — the
-  chart's fullname, independent of the release name) is the source of
-  truth: upgrades **reuse** the stored CA pair, so admission never gaps
-  mid-roll. Deliberate rotation = delete that Secret, then `helm
-  upgrade` — a fresh pair is minted and the VWC `caBundle` updated in
-  the same apply.
-- `webhook.namespaceExclude` (default `weftplane-system`) and the
-  release namespace are both excluded from the VWC's namespaceSelector
-  (self-install deadlock avoidance).
-- `policy.source` is `none` (default) or `gate`. Point it at Gate for
-  full-platform installs.
-- The kagent adapter (`adapters.kagent.enabled=true`) and the custom
-  agent adapter (`adapters.customAgent.enabled=true`) both default
-  off and **fail fast at startup** unless their images are
-  digest-pinned (`name@sha256:<64-hex>`). The kagent Substrate
-  controller is an external prerequisite the chart does not install
-  (installed separately, e.g. via the kagent CLI).
-- **Runtime adapters.** The release controller needs an adapter; with
-  none enabled (the default) every AgentRelease fails closed with
-  `AdapterMissing`. Enable `adapters.kagent.enabled=true` for
-  kagent-backed runtimes — the render additionally **requires**
-  `adapters.customAgent.runtimeImage` digest-pinned (`name@sha256:<64
-  hex>`; the default Harness's `workload.image` is that same pin) and a
-  non-empty `adapters.kagent.harness.workloadCommand`; set
-  `adapters.kagent.gatewayEndpoint=<gateway endpoint>` for
-  `provider: Gateway` profiles (`workerPool.workerImage` is already
-  digest-pinned by default). Admission, stamping, and listing work
-  without an adapter.
-- `watchNamespaces` empty (default) means cluster-scoped. Setting it
-  switches to namespaced RBAC, and the list **must** include the
-  release namespace or the render fails.
+If you enable the Console's Lens integration, also set
+`console.lens.egressNamespace` to the release namespace.
 
-### 4.6 Core
+### 4.4 Exposure (Ingress)
 
-```sh
-helm install core oci://ghcr.io/weftplane/weftplane-core \
-  --version 1.0.5 -n weftplane \
-  --set config.registryURL=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
-  --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
-  --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
-  --set config.idpIssuer=<your-oidc-issuer> \
-  --set tls.existingSecret=weftplane-core-tls \
-  --set 'extraEnvSecrets[0]=core-spoke-clients'
-```
+Ingress is **on by default**; all Services are ClusterIP and no NodePorts are
+created. The chart renders one Ingress per enabled public component under
+`ingress.domain` (default `weftplane.local`):
 
-- `config.registryURL` is **required in-cluster** — Core fails fast at
-  startup without it.
-- `config.gateURL` must point at Gate's **admission** port 9443, not
-  its ops port 8081. With it set, Core arms the §7.9
-  enforcement-presence probe (HTTPS `/healthz`, verified against
-  `CORE_GATE_CA` when set; Core >= 1.0.5 accepts a PEM body or a mounted
-  path, 1.0.4 a PEM body only; an empty/unparsable CA keeps system roots
-  and fails verification — fail-closed, never skipped). Core <= 1.0.3
-  fails TLS verification against the platform-CA cert and reports absent.
-- `config.fleetURL` unset disables the fleet relay; when set, it must
-  be TLS (Core refuses a plaintext fleet URL in-cluster).
-- The TLS secret's client-CA key verifies platform callers; the
-  expected client identity defaults to `sa/gate` (`tls.clientIdentity`).
-- Database and signing Secrets default to `weftplane-core-db` (key
-  `url`) and `weftplane-core-signing` (keys `pem`, `kid`).
-- `trustedProxyHops` controls how strictly `X-Forwarded-For` is
-  validated when Core sits behind a proxy.
-- Without `config.idpIssuer`, OIDC routes return 503
-  (`oidc-unconfigured`), but bootstrap and API-token auth work (§6.1).
-- Core 1.0.3 additions: `GET /v1/clusters` returns
-  `[{id, name, status, lastSeen}]` from the cluster store, and staged /
-  submitted bootstrap tokens are trimmed server-side (whitespace in a
-  staged token no longer breaks the hash comparison — see §6.1).
-- Core 1.0.4 fixes the §7.9 probe's TLS trust: the `GET /healthz` against
-  `CORE_GATE_URL` now verifies Gate's chain with `CORE_GATE_CA` (the same
-  PEM the decide channel uses) instead of system roots, so a
-  platform-CA-signed cert no longer reads as enforcement absent.
+| Component | Default host | Backend port |
+|---|---|---|
+| Console | `console.weftplane.local` | 80 |
+| Core | `core.weftplane.local` | 8081 |
+| Registry | `registry.weftplane.local` | 8080 — **off by default** (`ingress.services.registry.enabled=false`) |
+| Gateway | `gateway.weftplane.local` | 8443 |
+| Studio (only when enabled) | `studio.weftplane.local` | 9447 |
 
-### 4.7 Fleet
+Override a host with `ingress.hosts.<component>`. Lens, Gate, Fleet, and the
+Operator stay cluster-internal and never get an Ingress.
 
-```sh
-helm install fleet oci://ghcr.io/weftplane/weftplane-fleet \
-  --version 1.0.2 -n weftplane \
-  --set apiTLS.existingSecret=fleet-tls \
-  --set networkPolicy.coreNamespace=weftplane
-```
+- **The registry Ingress is off by default.** The Registry API
+  (`weftplane-registry:8080`) has no authentication, so exposing it publishes
+  an anonymous push/pull endpoint. Enable it with
+  `ingress.services.registry.enabled=true` only when external agents must
+  push/pull, and restrict it with an allowlist annotation or a NetworkPolicy.
+- `ingress.className` defaults to `nginx`. Set it to your controller's class
+  (`alb`, `istio`, `traefik`, …), or to `""` to defer to the cluster's default
+  IngressClass — that only works when the controller marks its class with
+  `ingressclass.kubernetes.io/is-default-class: "true"` (ingress-nginx from the
+  plain manifests does not, and ignores class-less Ingresses). Controller
+  presets apply only when the class is recognized: **nginx** adds a large
+  registry body size and long/no-buffering gateway timeouts; **alb** sets
+  `target-type: ip`, an internet-facing scheme, `backend-protocol: HTTP`,
+  and a one-hour gateway idle timeout. **istio** and an unidentifiable
+  cluster-default class get only user-supplied `ingress.annotations`.
+- **TLS is off by default.** Set `ingress.tls.enabled=true` to issue one
+  `<host>-tls` block per host, or set `ingress.tls.secretName` to reuse one
+  wildcard secret. `ingress.certManager.enabled=true` plus
+  `ingress.certManager.clusterIssuer` adds the cert-manager annotation.
+- **Studio serves HTTPS on 9447.** With nginx/ALB the chart sets
+  `backend-protocol: HTTPS` automatically; with istio you must add a
+  DestinationRule (trafficPolicy `tls` mode `SIMPLE`) for the Studio
+  Service; with an unidentifiable default controller, set the
+  backend-protocol annotation under `ingress.services.studio.annotations`.
+- **The Gateway agent listener is plaintext in-cluster** (`gateway.agentTls.secretName=""`):
+  the Ingress terminates TLS for external callers, and the controller talks
+  HTTP to port 8443. For EKS set `ingress.className: alb` and a certificate
+  ARN (or cert-manager); for AKS use `nginx` (or the managed
+  `webapprouting` class).
 
+### 4.5 Component value reference
+
+The umbrella passes each block through to its subchart. The defaults below
+are what the umbrella wires; override them under the same top-level key.
+Several values depend on the namespace — see §4.3.
+
+**Registry (`registry.*`)**
+
+- `backend.kind: distribution`, `backend.url: http://weftplane-oci:5000`
+  (anonymous ClusterIP blob store; embedded backend). The Registry API itself
+  (`weftplane-registry:8080`) is unauthenticated — its Ingress is off by
+  default. For an external backend see §3.2.
+- `postgres.existingSecret: registry-db`, key `dsn`.
+- TLS is off by default (port 8080); set `registry.tls.secretRef` (keys
+  `tls-cert`, `tls-key`) to enable it. The Registry does not self-apply its
+  schema migrations — the DB-bootstrap hook applies them as `wp_registry`.
+
+**Gate (`gate.*`)**
+
+- `tls.secretName: gate-serving-tls`, `tls.clientCAKey: ca.crt` — the hook
+  supplies the serving cert and client CA. Without a client-CA key Gate
+  refuses eval/audit/approval traffic on 9443 (only the cert-less webhook
+  and `/healthz` answer).
+- `core.url: https://weftplane-core:9443`, `core.tls.existingSecret:
+  gate-core-client`, `core.tls.clientCASecret: core-client-ca`.
+- `registry.url: http://weftplane-registry:8080`.
+- `postgres.existingSecret: gate-db`, key `url`. A configured-but-unreachable
+  Postgres fails Gate's startup.
+- `webhook.enabled: true` (the policy webhook, gate 1.0.3+; 1.0.4 adds
+  `sideEffects: NoneOnDryRun`). `caBundle` is copied from `ca.crt` in the
+  serving Secret. `webhook.enabled=false` is an escape hatch only for
+  admission wired out-of-band.
+- `policyClients: sa/gateway` — byte-exact principals allowed to pull the
+  compiled policy over mTLS; only mount with a client CA configured.
+- `gateServiceAccount: system:serviceaccount:weftplane-system:weftplane-gate`
+  — the self-write identity pin.
+- `conditionWriter.enabled: true`, `conditionWriter.namespaces: []` — the
+  writer stamps `PolicyCompliant` after admission; add each namespace you
+  onboard agents in. Set `conditionWriter.clusterScoped: true` for
+  operator-materialized `wp-sbx-*` namespaces that no static list can name.
+- `networkPolicy.enabled: true`, `networkPolicy.apiserverIngressCIDR`
+  defaults to all sources — pin it to your control-plane CIDR in production.
+- Signature rules additionally need `gate.roots.*` (keyring, Rekor/Fulcio,
+  identity allowlist, OCI pull credentials); rules that cannot be evaluated
+  deny fail-closed.
+
+**Operator (`operator.*`)**
+
+- `webhook.enabled: true`, `webhook.namespaceExclude: weftplane-system`.
+  Chart 1.0.2 ships the serving-cert Secret and the
+  ValidatingWebhookConfiguration as regular resources — no post-install hook,
+  no `kubectl` post-steps — with one rule per served path across **eight**
+  of the nine CRDs (`sandboxruns` is intentionally not webhook-gated).
+  `webhook.failurePolicy` defaults to `Fail`. The serving-cert Secret
+  (`weftplane-operator-webhook-cert`) is the source of truth; upgrades reuse
+  the stored pair, so admission never gaps mid-roll.
+- `policy.source: gate` — the umbrella default; the Operator waits for
+  `PolicyCompliant=True` before rendering. `none` runs a standalone Operator
+  with no policy evaluation.
+- `adapters.customAgent.enabled` and `adapters.kagent.enabled` default off
+  and fail fast at startup unless their images are digest-pinned
+  (`name@sha256:<64-hex>`). The kagent Substrate controller is an external
+  prerequisite the chart does not install.
+- With no adapter enabled, every AgentRelease fails closed with
+  `AdapterMissing`; admission, stamping, and listing still work.
+- `watchNamespaces` empty means cluster-scoped; a non-empty list must
+  include the release namespace or the render fails.
+
+**Core (`core.*`)**
+
+- `config.registryURL: http://weftplane-registry:8080` — **required
+  in-cluster**; Core fails fast at startup without it.
+- `config.gateURL: https://weftplane-gate:9443` — must point at Gate's
+  **admission** port 9443, not its ops port 8081. With it set, Core arms the
+  §7.9 enforcement-presence probe (HTTPS `/healthz`, verified against
+  `CORE_GATE_CA` when set).
+- `config.fleetURL: https://weftplane-fleet:9443` — TLS only; Core refuses
+  a plaintext Fleet URL in-cluster.
+- `config.idpIssuer` empty leaves OIDC routes at 503 (`oidc-unconfigured`);
+  bootstrap and API-token auth still work.
+- `config.policyEnforced` empty by default; set it as the **string**
+  `"false"` for the standalone bypass (a bare `--set` boolean renders no env
+  var — a silent no-op).
+- `config.trustedProxyHops: 1` — the Ingress is in front of Core by default.
+- `tls.existingSecret: core-tls`, `tls.clientIdentity: sa/gate` — the
+  client-CA key in `core-tls` verifies `sa/gate`.
+- `database.existingSecret: weftplane-core-db` (key `url`);
+  `signing.existingSecret: weftplane-core-signing` (keys `pem`, `kid`).
+- `extraEnvSecrets: [core-spoke-clients, core-agent-ca]` — the Core→Gate and
+  Core→Fleet client material plus the agent-issuing intermediate CA.
+- `rbac.create: true` — the AgentRelease CRUD gateway and the §7.9 VWC list
+  need a ServiceAccount with RBAC.
+
+**Fleet (`fleet.*`)**
+
+- `apiTLS.existingSecret: fleet-tls` — the hook supplies the server cert and
+  the client CA (Fleet refuses to boot its TLS listener without one).
+- `signingKey.secretName: weftplane-fleet-signing-key`, key `cosign.key`,
+  mounted at `/var/run/weftplane/signing`. The hook creates an EC P-256 key;
+  if the key is unloadable Fleet disables signing but still runs.
+- `coreSelector.matchLabels: {app.kubernetes.io/name: core}` — the Core
+  subchart is aliased `core`, so its pods are labeled `core`, not
+  `weftplane-core`.
+- `networkPolicy.coreNamespace: weftplane-system`.
 - **Single replica is the supported topology:** `replicaCount > 1` fails
-  the render unless `leaderElection.enabled=true` — but leader election
-  is not implemented (the flag is a guard, not a feature), and a
-  leader-gate-only pair still drops follower-landed status (§8). Do not
-  scale Fleet past one replica.
-- The signing-key Secret (default `weftplane-fleet-signing-key`, key
-  `cosign.key`, mounted at `/var/run/weftplane/signing`) must exist
-  before install — the pod always mounts it.
-- Fleet state lives in the `weftplane-fleet-state` ConfigMap. Deleting
-  it resets fleet state; Fleet's RBAC can patch and update it by name
-  but cannot recreate it. See §7.3.
+  the render unless `leaderElection.enabled=true`, but leader election is
+  not implemented. Do not scale Fleet past one replica.
 
-### 4.8 Agent (workload clusters)
+**Lens (`lens.*`)**
 
-The Agent's hub is **Core**: `hub.endpoint` points at Core's internal
-9443 listener (the ConnectRPC + agent hub), reached from the workload
-cluster via TLS-passthrough ingress. The Agent needs a registration
-token and the hub CA **before** install — do §6.3 first, then:
-
-```sh
-kubectl create namespace wp-prod
-helm install agent oci://ghcr.io/weftplane/weftplane-agent \
-  --version 1.0.2 -n wp-prod \
-  --set hub.endpoint=<core-host>:9443 \
-  --set cluster.name=<registered-cluster-name> \
-  --set networkPolicy.apiserverCidr=<apiserver-cidr> \
-  --set networkPolicy.hubCidr=<hub-cidr>
-```
-
-- **`cluster.name` must be set explicitly** — make it the name you
-  registered via `POST /v1/clusters` (§6.3). (The chart comment
-  suggesting that an unset name is read from the bootstrap Secret
-  describes an unimplemented fallback.)
-- `hub.endpoint` and the two egress CIDRs are **required** (render
-  fails without them) unless `networkPolicy.allowAnyEgress=true` —
-  pinned egress is the default and recommended posture.
-- `rolebindingNamespaces` is an install-time requirement: it must list
-  every `wp-*` namespace that will receive delivered work (omit unless
-  you have additional receiving `wp-*` namespaces). The Agent
-  cannot create RoleBindings at delivery time; missing namespaces
-  fail with Forbidden at server-side-apply. The agent's own release
-  namespace is always covered — do **not** list it there (a second
-  same-named RoleBinding with a different `roleRef` is rejected by
-  server-side apply over the immutable field). New receiving namespaces
-  therefore require a chart upgrade (or add them at install).
-- The bootstrap Secret (default `weftplane-bootstrap`, key `token`)
-  and platform-CA ConfigMap (default `weftplane-platform-ca`, key
-  `ca.crt`) must exist in the target namespace before install; the
-  Agent refuses to boot its TLS connection without the CA bundle.
-- Credentials persist to a PVC (`storageClass` unset uses the cluster
-  default; a dynamic provisioner is required). The credential
-  **must** survive rescheduling — the bootstrap token burns at
-  registration and cannot be re-issued (§7.3).
-- `signerKeys.secretName` unset means observe mode: signature-bearing
-  deliveries warn and pass. Setting it (keys `cosign.pub` and
-  `cosign.next.pub`) enforces signatures; a missing key file fails
-  boot.
-- `apiserverPort` defaults to 443. On CNIs that rewrite the API-server
-  service (post-DNAT), set it to the port the Agent should use.
-- `capabilities` defaults to `[log-proxy]` (pods' log streaming for
-  managed `wp-*` namespaces).
-
-### 4.9 Lens
-
-```sh
-helm install lens oci://ghcr.io/weftplane/weftplane-lens \
-  --version 1.0.1 -n weftplane \
-  --set fullnameOverride=weftplane-lens \
-  --set database.urlSecret=lens-db \
-  --set 'queryTokens=[{"token":"<query-token>"\,"class":"human"\,"scopes":["platform"]}]' \
-  --set cursorKey=<32+-char-random>
-```
-
-- `database.url` and `database.urlSecret` — set exactly one; if both
-  are set, `database.url` silently takes precedence. The render fails
-  only when neither is set.
-- The chart renders the shared ingest Secret `lens-ingest-token`
-  (keys `token` and friends) by default; the Gateway reads it by
-  name. Set `ingestToken.create=false` to supply your own.
-- Usage ingest (`/v1/ingest/usage`) is live by default. OTLP trace
-  ingest is fail-closed until `otlpBindings` is configured.
-- The 9443 query listener **never opens** unless both `queryTokens`
-  (JSON array of `{token, class, scopes}`) and `cursorKey` (≥ 32
-  chars, re-validated at load — an invalid one exits non-zero) are
-  set. The Console's Lens integration needs one of these
-  platform-scope query tokens.
-- **`queryTokens` must use escaped commas (`\,`) exactly as shown** —
-  Helm's set-parser eats bare commas; `--set-json` renders garbage
-  because the template pipes the raw string through `| quote`. Grammar:
-  `class` is `human` or `internal`; scopes are `platform`,
-  `workspace:{uuid}`, or `project:{uuid}` (a bare `*` is rejected).
+- `database.urlSecret: lens-db`, key `dsn` (set exactly one of
+  `database.url`/`database.urlSecret`; `url` wins if both are set).
+- `ingestToken.create: false`, `ingestToken.name: lens-ingest-token` — the
+  hook creates the `token` key. Usage ingest (`/v1/ingest/usage`) is live by
+  default; OTLP trace ingest is fail-closed until `otlpBindings` is
+  configured.
+- `queryTokens` and `cursorKey` are empty, so the 9443 query API never
+  opens. Enabling both requires adding the corresponding keys to
+  `lens-ingest-token`; see [Configuration §3.2](configuration.md#32-query-tokens-console-integration).
 - `serviceNames` (`lens-ingest`, `lens-api`) are a cross-component
   contract — keep them stable.
 
-### 4.10 Gateway
+**Gateway (`gateway.*`)**
 
-```sh
-helm install gateway oci://ghcr.io/weftplane/weftplane-gateway \
-  --version 1.0.1 -n weftplane \
-  --set fullnameOverride=weftplane-gateway \
-  --set gate.url=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
-  --set gate.clientCertSecret=gateway-gate-client \
-  --set gate.caSecret=gate-serving-ca \
-  --set agentTls.secretName=gateway-agent-tls \
-  --set internalTls.secretName=gateway-internal-tls \
-  --set internalTls.clientCASecret=gateway-internal-ca \
-  --set postgres.host=<postgres-host> \
-  --set postgres.database=postgres \
-  --set postgres.credentialsSecret=gateway-db-creds \
-  --set lens.ingestURL=http://lens-ingest.weftplane.svc.cluster.local:4318/v1/ingest/usage \
-  --set lens.ingestTokenSecret=lens-ingest-token \
-  --set lens.ingestNamespace=weftplane \
-  --set lens.ingestPort=4318 \
-  --set 'networkPolicy.gateCoreEgressNamespaces[0]=weftplane' \
-  --set 'networkPolicy.studioIngressNamespaces[0]=weftplane' \
-  --set clusterName=<this-clusters-name> \
-  --set leaseKeys.secretName=gateway-lease-keys
-```
-
-- **Port 9443 is mTLS-only and fails fast without the `internalTls`
-  trio.** The internal listener requires the server cert/key Secret
-  **and** the client-CA Secret — `WFP_INTERNAL_TLS_CERT`,
-  `WFP_INTERNAL_TLS_KEY`, and `WFP_INTERNAL_TLS_CLIENT_CA` must all be
-  set, or the pod refuses to serve. Do not assume an unconfigured 9443
-  merely loses mTLS callers.
-- **`networkPolicy.gateCoreEgressNamespaces` defaults to
-  `[weftplane-system]`** — set it to `weftplane` for a co-located
-  install, or the gateway cannot reach Gate/Core on :9443 and policy
-  fetches fail.
-- **`networkPolicy.studioIngressNamespaces` defaults to `[]`** —
-  Studio's run/judge surfaces dial the token-auth listener (:8443) from
-  the Studio namespace; list it (`weftplane` here) whenever Studio
-  `executor.enabled`/run surfaces are used, or those calls are
-  NetworkPolicy-denied.
-- **Set `postgres.database` explicitly** — empty derives the database
-  name from the username (`wp_gateway`), which does not exist →
-  CrashLoop `database "wp_gateway" does not exist`.
-- `lens.ingestURL` is the **full path** including `/v1/ingest/usage`.
-- `agentTls.secretName` (8443) should always be set — unset renders a
-  plaintext agent listener with a loud warning (dev posture; unlike
-  9443 this does **not** fail fast).
-- Lease tokens need `leaseKeys.secretName` and `clusterName` (and
-  Postgres). `clusterName` must name *this* cluster — names that
-  reference another cluster never verify.
+- `gate.url: https://weftplane-gate:9443`, `gate.clientCertSecret:
+  gateway-gate-client`, `gate.caSecret: gate-serving-ca`.
+- `internalTls.secretName: gateway-internal-tls`,
+  `internalTls.clientCASecret: gateway-internal-client-ca`. **Port 9443 is
+  mTLS-only and fails fast without the trio** (`WFP_INTERNAL_TLS_CERT`,
+  `_KEY`, `_CLIENT_CA`).
+- `agentTls.secretName: ""` — plaintext agent listener on 8443 in-cluster;
+  the Ingress terminates TLS. Unlike 9443 this does not fail fast.
+- `postgres.host: weftplane-postgres`, `port: 5432`, `database: weftplane`,
+  `credentialsSecret: gateway-db-creds` — the Gateway composes its own DSN.
+- `lens.ingestURL: http://lens-ingest:4318/v1/ingest/usage` (full path),
+  `lens.ingestTokenSecret: lens-ingest-token`,
+  `lens.ingestNamespace: weftplane-system`, `lens.ingestPort: 4318`.
+- `clusterName: weftplane` (must name *this* cluster) and
+  `leaseKeys.secretName: gateway-lease-keys` (key `current.pem`).
+- `networkPolicy.gateCoreEgressNamespaces: [weftplane-system]`,
+  `networkPolicy.studioIngressNamespaces: [weftplane-system]`.
 - `replicaCount` defaults to 2 with a PDB of `minAvailable: 1`.
 
-### 4.11 Console
+**Console (`console.*`)**
 
-```sh
-helm install console oci://ghcr.io/weftplane/weftplane-console \
-  --version 1.0.5 -n weftplane \
-  --set fullnameOverride=weftplane-console \
-  --set lens.queryUrl=http://lens-api.weftplane.svc.cluster.local:9443 \
-  --set lens.egressNamespace=weftplane \
-  --set lens.queryTokenSecret=lens-query-token
-```
+- `console.url: http://console.weftplane.local`, `core.url:
+  http://weftplane-core:8081`. The browser never reaches Core directly — the
+  Console's backend proxies everything (Core serves no CORS).
+- `cookieSecure: "0"`, `csp.upgradeInsecureRequests: false`,
+  `pickupDisabled: "0"` — the umbrella defaults target the plain-HTTP
+  Ingress posture. For TLS production, set `cookieSecure: "1"` and
+  `csp.upgradeInsecureRequests: true`; leave pickup enabled or configure the
+  `idp` block for OIDC.
+- `lens.queryUrl` empty means `/v1/lens/*` endpoints return 503; set it to
+  `http://lens-api:9443` with `lens.queryTokenSecret` and
+  `lens.egressNamespace=weftplane-system` to enable Lens.
+- `service.type: ClusterIP`; `ingress.enabled: false` because the umbrella
+  owns the Ingress resources.
+- `networkPolicy.profile: core`, `coreNamespace: weftplane-system`,
+  `corePort: 8081`.
 
-- `core.url` defaults to `http://weftplane-core.weftplane.svc.cluster.local:8081`.
-  The browser never reaches Core directly — the Console's backend
-  proxies everything (Core serves no CORS).
-- `lens.queryUrl` empty means `/v1/lens/*` endpoints return 503. The
-  query token is platform-scope and stays in the backend; the SPA
-  never sees it.
-- `lens.egressNamespace` defaults to `lens` — set it to Lens's
-  namespace (`weftplane`) or the console→Lens query path is
-  NetworkPolicy-blocked.
-- `service.type` (default `ClusterIP`) and `service.nodePort` (new in
-  1.0.5) expose the BFF directly — prefer the ingress, or a dedicated
-  Helm-unmanaged Service; see §7.1 for why chart-owned Services must
-  not be `kubectl patch`ed.
-- `csp.upgradeInsecureRequests` (default `true`, new in 1.0.5) wires the
-  `upgrade-insecure-requests` CSP directive. Behind TLS, leave it on.
-  For plain-HTTP exposure (demo NodePorts) set it `false` — otherwise
-  the SPA upgrades its own assets to HTTPS and never loads.
-- `ingress.enabled` defaults true with class `nginx` and host
-  `console.weftplane.local` (TLS off by default) — set `ingress.host`
-  and TLS for production, or disable and front the service yourself.
-- `cookieSecure` defaults to `"1"` — correct behind TLS. Only set
-  `"0"` for plain-HTTP demos.
-- `pickupDisabled` defaults `"1"` — session pickup is off in the
-  shipped posture; set `"0"` to enable the bootstrap-token login path.
-- `networkPolicy.profile` is `core` (default: DNS + Core egress to
-  `coreNamespace:corePort`, plus Lens egress to
-  `lens.egressNamespace:egressPort` when `lens.queryUrl` is set, plus
-  :443 any-destination when `idp.authorizeUrl` is set) or `open` (dev
-  posture).
+**Studio (`studio.*`) — optional**
 
-### 4.12 Studio (optional)
+- Disabled by default. Enable with `--set studio.enabled=true` **after** the
+  first-run admin exists and `studio-sp` has been created (§3.5, §6.1). The
+  pre-upgrade hook then creates `studio-tls`, and the DB-bootstrap hook
+  creates `studio-db`.
+- `tls.existingSecret: studio-tls` — required in-cluster; the process refuses
+  to serve without TLS material. `core.url:
+  http://weftplane-core:8081` is required too.
+- `database.existingSecret: studio-db` (key `url`).
+- `core.servicePrincipal.existingSecret: studio-sp`, key `credential` — a
+  Core-issued API token for a service account bound in the workspace.
+- `gateway.url: http://weftplane-gateway:8443` enables the token exchange +
+  infer surfaces; unset disables run/judge.
+- `executor.enabled: false`; enabling it requires `core.url`, the principal
+  Secret, `gateway.url`, and `executor.evalModel`, and pins
+  `replicaCount` to 1.
+- `networkPolicy.databaseCIDR` is wide by default and
+  `networkPolicy.probeCIDR` is a placeholder — pin both per cluster in
+  production. `networkPolicy.allowedPeerNamespaces: [weftplane-system]`.
+- The Studio image is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart
+  is 1.0.1).
 
-```sh
-helm install studio oci://ghcr.io/weftplane/weftplane-studio \
-  --version 1.0.1 -n weftplane \
-  --set fullnameOverride=weftplane-studio \
-  --set tls.existingSecret=studio-tls \
-  --set database.existingSecret=studio-db \
-  --set core.url=http://weftplane-core.weftplane.svc.cluster.local:8081 \
-  --set core.servicePrincipal.existingSecret=studio-principal
-```
-
-- One Deployment serves the TLS REST API on **9447** (`/openapi.json`)
-  and the unauthenticated ops surface on **8082** (`/healthz`,
-  `/readyz`, `/metrics`).
-- `tls.existingSecret` (keys `tls.crt`/`tls.key`) is **required
-  in-cluster** — the process refuses to serve without TLS material
-  (fail fast). `core.url` is required in-cluster too (authn has no
-  JWKS source otherwise).
-- `database.existingSecret` (key `url`) points at the `wp_studio` DSN;
-  the first boot's migrations create the `studio` schema and — when the
-  connecting role has CREATEROLE — the `studio` NOLOGIN role with
-  grants on that schema only. Issue a login role afterward:
-  `CREATE ROLE studio_login LOGIN PASSWORD '<from your secret manager>'; GRANT studio TO studio_login;`
-- `core.servicePrincipal.existingSecret` (key `credential`) carries the
-  `sa/studio` credential for Core/Gateway calls — a **Core-issued API
-  token** for a service account bound in the workspace (mint it via the
-  REST flow in [Installation §5](installation.md#5-secrets-to-stage-before-install);
-  there is no register-with-Core API). The ServiceAccount has
-  `automountServiceAccountToken: false` and the chart renders **no
-  RBAC rules** — Studio issues no API-server calls.
-- `gateway.url` enables the token exchange + infer surfaces (unset =
-  run/judge disabled); the exchange credential is a projected
-  service-account token (audience `weftplane-gateway`).
-- `executor.enabled` turns on the run lifecycle driver — requires
-  `core.url`, the principal Secret, `gateway.url`, and `executor.evalModel`
-  (rendered as `STUDIO_EVAL_MODEL`; the API fail-fasts at boot without it:
-  "executor: STUDIO_EVAL_MODEL is required when STUDIO_EXECUTOR_ENABLED is
-  set: eval sessions have no model"). It is a single-writer loop: **keep
-  `replicaCount` at 1 when enabled** (the template refuses to render
-  otherwise; default replicaCount is 2). The Studio service account must
-  carry **both** `publisher` and `author` workspace bindings when the
-  executor is enabled — the executor POSTs `/v1/sandboxes` as the same
-  principal, and `author` supplies sandbox.read/sandbox.write (publisher
-  alone is 403 policy-denied on sandbox calls; see
-  [Installation §5](installation.md#5-secrets-to-stage-before-install)).
-- `service.type` / `service.nodePort` (new in 1.0.1) expose the API
-  port — mind the NetworkPolicy: the API port admits only the release
-  namespace plus `networkPolicy.allowedPeerNamespaces`, so pin your
-  ingress source or the NodePort is dead from outside.
-- `networkPolicy.databaseCIDR` (Postgres egress, port-pinned 5432) and
-  `networkPolicy.probeCIDR` (kubelet probes on the ops port) are
-  wide/placeholder by default — pin both per cluster in production.
-
-### 4.13 Resource defaults
-
-Chart defaults (requests → limits), useful for capacity planning:
+**Resource defaults**
 
 | Chart | Requests | Limits |
 |---|---|---|
@@ -778,11 +629,61 @@ Chart defaults (requests → limits), useful for capacity planning:
 | Gate | 250m / 256Mi | 1 / 512Mi |
 | Operator | 100m / 128Mi | 1 / 512Mi |
 | Fleet | 100m / 128Mi | 1 / 512Mi |
-| Agent | 50m / 64Mi | 500m / 256Mi |
 | Lens | 200m / 256Mi | 1 / 512Mi |
 | Gateway | 500m / 512Mi | 2 / 1Gi |
 | Console | 50m / 64Mi | (memory) 256Mi |
 | Studio | 100m / 128Mi | 500m / 256Mi |
+| Postgres (embedded) | 100m / 256Mi | 1 / 1Gi |
+| OCI registry (embedded) | 50m / 64Mi | 500m / 512Mi |
+
+### 4.6 External database and OCI backend
+
+The switch commands, admin requirements, TLS DSN guidance, and the exact
+database contract are in §3.2–§3.3 and
+[the datastore appendix](appendix-datastore.md). In short: disable the
+embedded piece, point the component at the external host, supply the admin
+Secret (database) or backend credentials (OCI), and let the hooks create the
+roles, schemas, and DSN Secrets. Pre-create DSN Secrets with TLS DSNs if
+your database requires TLS.
+
+### 4.7 Advanced: per-component charts
+
+The component charts remain published individually. Installing them one by
+one is an **advanced/legacy** path, not the supported default: you must
+provision Postgres and the OCI backend yourself, stage every TLS/signing/DSN
+Secret by hand, install in dependency order (Registry → Gate → Operator →
+Core → Fleet → Lens → Gateway → Console → Studio), and set
+`fullnameOverride` where cross-chart URLs assume stable names. The umbrella
+exists precisely to remove that manual work. If you do go this route, each
+component chart's README is authoritative for its values.
+
+### 4.8 Workload clusters: the Agent chart
+
+The Agent is **not** part of the umbrella. Install it in each workload
+cluster after registering the cluster (§6.3). The Agent's hub is **Core**:
+`hub.endpoint` points at Core's internal 9443 listener, reached from the
+workload cluster via TLS passthrough. Required values:
+
+- `hub.endpoint=<core-host>:9443` and `cluster.name=<registered-name>`
+  (byte-identical to the `POST /v1/clusters` name; the unset-name fallback
+  is not implemented).
+- The bootstrap Secret (`cluster.bootstrapSecretRef`, default
+  `weftplane-bootstrap`, key `token`) and the hub CA ConfigMap
+  (`hub.ca.configMapRef`, default `weftplane-platform-ca`, key `ca.crt`).
+  Copy `ca.crt` from the management cluster's `weftplane-platform-ca`
+  Secret into that ConfigMap in the Agent's namespace.
+- `networkPolicy.apiserverCidr` and `networkPolicy.hubCidr` (or
+  `networkPolicy.allowAnyEgress=true`); pinned egress is the default.
+- `rolebindingNamespaces` must list every `wp-*` namespace that will receive
+  delivered work; the Agent cannot create RoleBindings at delivery time. Do
+  **not** list the Agent's own release namespace (it is covered
+  automatically, and a duplicate RoleBinding is rejected by server-side
+  apply).
+- The registration credential persists to a PVC; it must survive
+  rescheduling (the bootstrap token burns at registration and cannot be
+  re-issued).
+- `signerKeys.secretName` unset means observe mode; setting it enforces
+  signatures and fails boot if the key files are missing.
 
 ## 5. Configuration
 
@@ -790,39 +691,41 @@ Chart defaults (requests → limits), useful for capacity planning:
 
 The platform's internal conventions:
 
+- **Automated issuance.** The secret-bootstrap hook creates the platform CA
+  (`weftplane-platform-ca`) and every internal TLS secret, signing key, and
+  token (§3.4). It creates only absent Secrets, so re-running `helm upgrade`
+  does not rotate anything. To reuse an existing CA, set
+  `bootstrap.secretBootstrap.platformCASecret` to a Secret holding `ca.crt`
+  and `ca.key`.
 - **Client identities.** Service-to-service callers present leaf certs
-  with well-known CNs: `sa/core` (Core → Gate), `sa/gate` (Gate → Core
-  and the default `tls.clientIdentity` Core expects), `sa/gateway`
-  (Gateway → Gate, CN-only leaf). The Gateway's internal listener
-  additionally accepts only principals in `internalAllowedSAs`.
-- **Client CAs.** Each mTLS listener verifies callers against a
-  client-CA bundle you supply (`tls.clientCAKey` on Gate's serving
-  secret; `ca.crt` on Core's TLS secret; `internalTls.clientCASecret`
-  on the Gateway; `apiTLS` client CA on Fleet). Gate treats a missing
-  client CA as "no mTLS callers" — `policyClients` will not mount.
-- **Hub CA distribution.** The Agent verifies **Core's** serving cert
-  against the `weftplane-platform-ca` ConfigMap — the agent hub runs
-  in Core on port 9443. The ConfigMap is distributed out-of-band with
-  your normal PKI process; there is no in-chart CA automation; bring
-  your own issuance and distribution.
-- **Dev-grade plaintext postures** (each labeled in chart docs):
-  Registry without `tls.secretRef` (port 8080), the Gateway without
-  `agentTls.secretName` (plaintext 8443 listener — 9443 behaves the
-  opposite way: it fails fast without its trio), and the Console
-  with `cookieSecure="0"`. None of these belong in production.
+  with well-known CNs: `sa/core` (Core → Gate/Fleet), `sa/gate` (Gate → Core
+  and the default `core.tls.clientIdentity` Core expects), `sa/gateway`
+  (Gateway → Gate, CN-only leaf).
+- **Client CAs.** Each mTLS listener verifies callers against a client-CA
+  bundle: `ca.crt` in `core-tls`; `ca.crt` in `gate-serving-tls`; the
+  separate `gateway-internal-client-ca`; `ca.crt` in `fleet-tls`. Gate treats
+  a missing client CA as "no mTLS callers" — `policyClients` will not mount.
+- **Hub CA distribution.** Workload-cluster Agents verify Core's serving
+  cert against a ConfigMap named `weftplane-platform-ca` (key `ca.crt`) in
+  their own namespace. The umbrella creates the CA as a Secret in the
+  management namespace; copy `ca.crt` into the ConfigMap when you install
+  the Agent.
+- **Dev-grade plaintext postures** (each labeled in chart docs): Ingress TLS
+  off by default, the Gateway's agent listener on 8443 plaintext, and the
+  Console with `cookieSecure="0"` and CSP upgrade off. None of these belong
+  in production.
 - **Lease keys.** The Gateway signs run leases with
-  `leaseKeys.current.pem`; `previous.pem` is honored during the
-  90-day dual-key overlap. Both live in the `leaseKeys.secretName`
-  Secret and require `clusterName` to be set.
+  `leaseKeys.current.pem`; `previous.pem` is honored during the 90-day
+  dual-key overlap. Both live in the `leaseKeys.secretName` Secret and
+  require `clusterName` to be set.
 
 ### 5.2 Identity and access
 
-- **OIDC.** Set `config.idpIssuer` (and optionally `config.idpAudience`,
-  default `weftplane-core`) on Core. Without an issuer, OIDC routes
-  return 503 but bootstrap and API-token auth keep working. `wftctl
-  login` performs the OIDC device flow; `wftctl login
-  --bootstrap-token` covers first-run onboarding (the token is read at
-  the no-echo prompt — §6.1).
+- **OIDC.** Set `core.config.idpIssuer` (and optionally
+  `core.config.idpAudience`, default `weftplane-core`). Without an issuer,
+  OIDC routes return 503 but bootstrap and API-token auth keep working.
+  `wftctl login` performs the OIDC device flow; `wftctl login
+  --bootstrap-token` covers first-run onboarding (§6.1).
 - **API tokens.** Tokens carry mandatory expiry — the default is 90
   days, capped at 365.
 - **Deny-by-default.** Every enforcement point (Core API, Gate
@@ -830,37 +733,34 @@ The platform's internal conventions:
   matching allow rule.
 - **Console auth.** The Console's `idp` block (`authorizeUrl`,
   `tokenUrl`, `clientId`) enables the authorization-code + PKCE flow;
-  leaving it empty disables browser login. Session pickup is disabled
-  by default (`pickupDisabled="1"`).
-- **Proxy awareness.** `trustedProxyHops` on Core controls strict
-  `X-Forwarded-For` validation when deployed behind a reverse proxy.
+  leaving it empty disables browser login. Session pickup is enabled by
+  default in the umbrella (`pickupDisabled="0"`).
+- **Proxy awareness.** `core.config.trustedProxyHops` controls strict
+  `X-Forwarded-For` validation when deployed behind a reverse proxy; the
+  umbrella sets it to 1 for the Ingress.
 
 ### 5.3 Policy
 
-- Policy evaluation for deploys is Gate's evaluation pipeline; with
-  `policy.source=gate` the Operator renders a release only once Gate has
-  stamped `PolicyCompliant=True` on it (default `none` — standalone
-  Operator installs run without policy evaluation, an explicit
-  trade-off the chart warns about).
-- Policy packs load from `policyPacksFile` (wired as `GATE_POLICIES_FILE`
+- Policy evaluation for deploys is Gate's evaluation pipeline; the umbrella
+  sets `operator.policy.source=gate`, so the Operator renders a release only
+  once Gate has stamped `PolicyCompliant=True` on it.
+- Policy packs load from `gate.policyPacksFile` (wired as `GATE_POLICIES_FILE`
   only — the chart mounts no file; see
   [Configuration §4.1](configuration.md#41-policy-packs) for the
   ConfigMap/patch recipe). Absent a matching policy, every matched
   CREATE/UPDATE that passes the baseline is denied by
   `gate.baseline.default-deny` — including pinless-inline
   `AgentDefinition`s, which are exempt from the digest/publish baseline
-  only (artifact-bearing writes with no Registry record are refused
-  earlier by the baseline's publish-committed rules). Signature-verification rules also need
-  the `roots` block (cosign keyring, Rekor log, Fulcio roots, identity
-  allowlist). A rule that cannot be evaluated denies fail-closed — an
-  unevaluable policy is never a pass.
-- Gate's condition writer (on by default, `conditionWriter.enabled`)
-  stamps `PolicyCompliant` (and related conditions) on CR status after
-  admission. **Set `conditionWriter.clusterScoped=true` for full-platform
-  installs** — the default (`namespaces=[]`) binds nothing, and no
-  static namespace list can name the operator-materialized `wp-sbx-*`
-  namespaces, so those releases park `PolicyBlocked` forever.
-- Runtime policy distribution to `policyClients` principals (e.g.
+  only. Signature-verification rules also need the `roots` block. A rule
+  that cannot be evaluated denies fail-closed — an unevaluable policy is
+  never a pass.
+- Gate's condition writer (on by default, `conditionWriter.enabled`) stamps
+  `PolicyCompliant` (and related conditions) on CR status after admission.
+  The umbrella default is `conditionWriter.namespaces=[]`; add each
+  namespace you onboard agents in. Set `conditionWriter.clusterScoped=true`
+  for operator-materialized `wp-sbx-*` namespaces that no static list can
+  name.
+- Runtime policy distribution to `gate.policyClients` principals (e.g.
   `sa/gateway`) happens over mTLS and requires a client CA on Gate's
   serving secret.
 
@@ -880,44 +780,53 @@ Verified defaults for the rate-limit table (override per environment):
 | A2A requests per workspace | 120 |
 | Token exchanges per caller | 30 |
 
-Other runtime knobs: `features` (`mcpProxy`, `a2a`, `directPath`),
-`bodyCaptureDefault` (default `false` — request/response body capture
-is opt-in per route), and `providerEgress` (the egress allowlist,
-defaulting to the major model-provider API hosts). Provider keys
-themselves are the Secrets in §3.4 — the chart carries none.
+Other runtime knobs: `gateway.features` (`mcpProxy`, `a2a`, `directPath`),
+`gateway.bodyCaptureDefault` (default `false` — request/response body
+capture is opt-in per route), and `gateway.providerEgress` (the egress
+allowlist, defaulting to the major model-provider API hosts). Provider keys
+themselves are the Secrets in §3.7 — the chart carries none.
 
 ### 5.5 Network policies
 
 The Gate, Operator, Gateway, Fleet, Agent, and Console charts ship a
-NetworkPolicy, enabled by default; the Core, Registry, and Lens charts
-ship none — apply your own namespace isolation for those. Keys to know:
+NetworkPolicy, enabled by default; the Core, Registry, and Lens charts ship
+none — apply your own namespace isolation for those. Keys to know:
 
 | Chart | Keys | Default posture |
 |---|---|---|
-| Gate | `apiserverIngressCIDR`, `allowReleaseNamespace`, `registryPodPorts` | Kubelet/apiserver ingress allowed; `registryPodPorts` covers OCI backends whose pods are reached post-DNAT (e.g. `5000`, `8080`) |
-| Operator | `apiserverIngressCIDR`, `allowEgressCIDR`, `registryPodPort` | Broadly permissive egress by default; `registryPodPort` `5000` for the OCI backend |
-| Gateway | `apiServerCIDR` (for the release watcher + TokenReview), `dnsPorts` | Egress to apiserver + DNS; provider egress per `providerEgress` |
-| Fleet | `coreNamespace` | Egress scoped to Core's namespace |
-| Agent | `apiserverCidr`, `hubCidr`, `allowAnyEgress` | **Pinned by default** — the two CIDRs are required keys |
-| Console | `profile: core` or `open` | `core`: DNS + egress to `coreNamespace:corePort` only |
+| Gate | `networkPolicy.apiserverIngressCIDR`, `allowEgressCIDR`, `allowReleaseNamespace`, `registryPodPorts` | Kubelet/apiserver ingress allowed; `allowEgressCIDR` defaults to `0.0.0.0/0` (any destination on 443/9443/5432); `registryPodPorts` covers OCI backends whose pods are reached post-DNAT |
+| Operator | `networkPolicy.apiserverIngressCIDR`, `allowEgressCIDR`, `registryPodPort` | `apiserverIngressCIDR` and `allowEgressCIDR` both default to `0.0.0.0/0` (permissive ingress and egress); `registryPodPort` for the OCI backend |
+| Gateway | `networkPolicy.apiServerCIDR` (release watcher + TokenReview), `dnsPorts`, `gateCoreEgressNamespaces`, `studioIngressNamespaces` | Egress to apiserver + DNS; Gate/Core egress scoped to the release namespace; when `providerEgress` is non-empty the NetworkPolicy allows **any** destination on `:443` (`providerEgress` is informational, not an allowlist) |
+| Fleet | `networkPolicy.coreNamespace` | Egress to Core in `coreNamespace` on `:9443`, **plus a hardcoded any-destination `:443` apiserver rule** (`ipBlock 0.0.0.0/0`) |
+| Agent | `networkPolicy.apiserverCidr`, `hubCidr`, `allowAnyEgress` | **Pinned by default** — the two CIDRs are required keys |
+| Console | `networkPolicy.profile` (`core` or `open`) | `core`: DNS + egress to `coreNamespace:corePort` only |
+| Studio | `networkPolicy.databaseCIDR`, `probeCIDR`, `allowedPeerNamespaces` | Database egress port-pinned to 5432; `probeCIDR` is a placeholder — pin both in production |
 
-On CNIs that rewrite service IPs (post-DNAT), also set the relevant
-port keys (e.g. Agent `apiserverPort`, Gate `registryPodPorts`).
+The Gate and Operator ingress CIDRs, the Gate egress CIDR, and Fleet's
+apiserver `:443` rule are permissive defaults: pin them to your
+control-plane/apiserver, registry, and database CIDRs in production. The
+umbrella defaults the namespace-scoped values to `weftplane-system` (§4.3).
+On CNIs that rewrite service IPs (post-DNAT), also set the relevant port keys
+(e.g. Agent `apiserverPort`, Gate `registryPodPorts`).
 
 ### 5.6 Storage backends
 
-- **Registry OCI backend.** `backend.kind=distribution` points the
-  Registry at any OCI-compliant registry (GHCR, Harbor, ECR, or
-  self-hosted `distribution`). Blobs/manifests live there; catalog
-  metadata lives in Postgres. Protect self-hosted backends with
-  bcrypt htpasswd (§3.1).
-- **Agent credential PVC.** The Agent persists its registration
-  credential to a PVC (`storageClass` selects the class; empty uses
-  the cluster default). A dynamic provisioner is required — the
-  credential cannot be re-issued after the bootstrap token burns
-  (§7.3), so this volume must survive pod rescheduling.
-- **Lens datastore.** Lens uses Postgres (§3.1). There is no
-  ClickHouse or other columnar option in the released chart.
+- **Registry OCI backend.** `registry.backend.kind=distribution` points the
+  Registry at any OCI-compliant registry (GHCR, Harbor, ECR, or a
+  self-hosted `distribution`). Blobs/manifests live there; catalog metadata
+  lives in Postgres. The umbrella defaults to the embedded
+  `weftplane-oci:5000`; protect self-hosted external backends with bcrypt
+  htpasswd (§3.2).
+- **Embedded datastores.** Postgres and the OCI registry each use a PVC on
+  the cluster default StorageClass unless you pin a class. Single replica;
+  no HA (§3.1).
+- **Agent credential PVC.** The Agent persists its registration credential
+  to a PVC (`storageClass` selects the class; empty uses the cluster
+  default). A dynamic provisioner is required — the credential cannot be
+  re-issued after the bootstrap token burns (§7.3), so this volume must
+  survive pod rescheduling.
+- **Lens datastore.** Lens uses Postgres (§3.3). There is no ClickHouse or
+  other columnar option in the released chart.
 
 ## 6. Post-installation
 
@@ -925,59 +834,68 @@ port keys (e.g. Agent `apiserverPort`, Gate `registryPodPorts`).
 
 On a fresh install, **Core mints a single-use, 24-hour admin token**
 (`wfp_boot_` prefix) and writes the plaintext only to the
-`weftplane-core-bootstrap` Secret in its own namespace — never to
-logs or events:
+`weftplane-core-bootstrap` Secret in its own namespace — never to logs or
+events:
 
 ```sh
-kubectl -n weftplane get secret weftplane-core-bootstrap \
+kubectl -n weftplane-system get secret weftplane-core-bootstrap \
   -o jsonpath='{.data.token}' | base64 -d
+```
+
+Redeem it through the Console's session pickup (the login form accepts the
+token directly; the umbrella enables pickup by default):
+
+```text
+POST /auth/session/pickup
+X-Weftplane-Console: 1
+{"kind":"bootstrap","token":"<token>"}
+```
+
+or over Core's REST API with `wftctl`:
+
+```sh
 wftctl login --bootstrap-token
 ```
 
 `--bootstrap-token` is a boolean flag: the token is read at the
 no-echo prompt, or from stdin (`wftctl login --bootstrap-token <
-token.txt`). It is never taken as a command-line argument.
+token.txt`). It is never taken as a command-line argument. The REST
+equivalent is `POST /v1/auth/bootstrap/session` with
+`{"token":"<wfp_boot_…>","client":"cli"}`.
 
-The login **redeems** the token — Core burns it atomically at redemption
-(`POST /v1/auth/bootstrap/session`) **before** the checklist runs — then
-executes the bootstrap checklist via REST:
-
-1. workspace `default` (created, or adopted if it already exists),
-2. project `default` in workspace `default`,
-3. role `admin` granted to the session's own principal, scope
-   `workspace:default`.
-
-The login then **persists the refreshable admin session in the OS
-keyring** — it does **not** destroy the session. That session is the
-working admin credential (`wftctl logout` revokes it). If a step fails,
-the session is still persisted and the remaining steps plus the error are
-printed, so you can finish them by hand. CLI 1.0.2 has **no `iam`
-commands**, so any remaining steps must be done via the Core REST API
-([Configuration §1](configuration.md#1-workspaces-projects-and-roles)).
-Create real users and service accounts afterward — the bootstrap identity
-is not for daily use.
+Redemption burns the token atomically **before** the bootstrap checklist
+runs. The checklist is a **CLI-only** step: `wftctl login --bootstrap-token`
+executes it through Core REST — creating workspace `default` (or adopting
+it), project `default` in it, and granting the session's own principal
+`admin` at `workspace:default` — and prints report lines such as
+`workspace default: created` (it does not print commands; `wftctl` has no
+`iam` command group). The `wftctl` path persists a refreshable admin session
+in the OS keyring (`wftctl logout` revokes it); the REST path returns a
+short-lived access token. **The Console pickup and raw REST redemption do
+not run the checklist** — they only burn the token and open a session, so no
+workspace, project, or binding exists afterward; create them with the REST
+recipes in [Configuration §1](configuration.md#1-workspaces-projects-and-roles).
+If a checklist step fails, the session is still persisted and the error is
+printed, so you can finish the remaining steps through the Core REST API.
+Create real users and service accounts afterward — the bootstrap identity is
+not for daily use.
 
 Before agent CRs are admitted, map the Kubernetes principal to an active
-Core user ([Installation §9](installation.md#map-kubernetes-identities-required-before-agent-crs-are-admitted)):
-Gate resolves admission identities through `iam.k8s_identity_mappings`
-and denies unmapped writes with `gate.baseline.identity-mapped`. v1.0.x
-has no REST or CLI endpoint for mappings — the row is inserted in
-Postgres directly (`principal_id` must reference an `iam.users` row).
+Core user (§6.3). Gate resolves admission identities through
+`iam.k8s_identity_mappings` and denies unmapped writes with
+`gate.baseline.identity-mapped`. v1.0.x has no REST or CLI endpoint for
+mappings — insert the row in Postgres directly (`principal_id` must
+reference an `iam.users` row).
 
-GitOps alternative: stage your own token in a Secret and point the
-chart at it with `bootstrap.existingSecret` (wired as a secretKeyRef
-to the `WEFT_BOOTSTRAP_TOKEN` env var, never a plaintext value). Same
-single-use burn semantics. On clusters where no active bootstrap
-token exists and none is staged, the chart does not pre-create one —
-Core owns that Secret.
-
-Staging rules for a BYO token (the GitOps path, or an admin-recovery
-Secret): the value **must start with `wfp_boot_`** — Core prefix-checks
-the raw submitted token before hashing — and it should be written
-**without a trailing newline** (`printf '%s'`; Core 1.0.3+ trims
-staged and submitted tokens, older releases hash raw). After changing
-a staged token's **value**, restart Core — a Secret value change is
-not a pod-spec change and Helm will not roll it (§7.1).
+GitOps alternative: stage your own token in a Secret and point the Core
+chart at it with `core.bootstrap.existingSecret` (wired as a secretKeyRef to
+the `WEFT_BOOTSTRAP_TOKEN` env var, never a plaintext value). Same
+single-use burn semantics. Staging rules: the value **must start with
+`wfp_boot_`** — Core prefix-checks the raw submitted token before hashing —
+and it should be written **without a trailing newline** (`printf '%s'`;
+Core 1.0.3+ trims staged and submitted tokens, older releases hash raw).
+After changing a staged token's **value**, restart Core — a Secret value
+change is not a pod-spec change and Helm will not roll it (§7.1).
 
 ### 6.2 Log in
 
@@ -995,28 +913,27 @@ bootstrap path above. Verify with `wftctl whoami`.
    key `token`). **Set `cluster.name` explicitly at install** (§4.8) to
    the registered cluster's name — the unset-name fallback is not
    implemented.
-3. Distribute the hub CA: the `hub.ca.configMapRef` ConfigMap
-   (default `weftplane-platform-ca`, key `ca.crt`) must exist in the
-   target namespace — the Agent refuses to boot TLS without it. The
-   hub is Core's 9443 listener, so this bundle is **Core's serving
-   CA**.
+3. Distribute the hub CA: copy `ca.crt` from the management cluster's
+   `weftplane-platform-ca` Secret into a ConfigMap named
+   `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace. The hub
+   is Core's 9443 listener, so this is **Core's serving CA**.
 4. Install the Agent chart (§4.8).
 
-Verification (Core 1.0.3+): `GET /v1/clusters` returns
+Verification: `GET /v1/clusters` returns
 `[{id, name, status, lastSeen}]` — the cluster flips to `connected`
-with a fresh `lastSeen` once the control stream is up. On older cores
-there is no list route; verify via the `iam.clusters` row
-(`status=connected`) and clean Fleet relay logs.
+with a fresh `lastSeen` once the control stream is up.
 
-There is no delete or retire API in this release: removing the
-cluster's rows from Core's datastore (Installation §8) takes its tokens
-and certificate out of service immediately.
+There is no re-issue or revoke API for agent bootstrap tokens, and no delete
+or retire API for clusters in this release: re-register under a **new**
+cluster name to mint a fresh `wfp_abt_` token (the old cluster row remains),
+or remove the cluster's rows from Core's datastore to take its tokens and
+certificate out of service immediately.
 
 ### 6.4 Smoke checks
 
 ```sh
 kubectl get crds | grep agents.weftplane.io   # 9 kinds (incl. mcpartifacts, sandboxruns)
-kubectl -n weftplane get pods                 # Running/Ready
+kubectl -n weftplane-system get pods          # Running/Ready
 curl <core>:8081/healthz                      # and /readyz
 wftctl version && wftctl whoami
 ```
@@ -1025,8 +942,7 @@ The full end-to-end loop — apply a pinless-inline AgentDefinition, let
 Gate evaluate it at admission and its condition writer stamp
 `PolicyCompliant`, then check the CR with `kubectl` (`wftctl get agents`
 lists releases in project namespaces only, so a definition-only smoke
-adds no row) — is the smoke path in
-[Installation §10](installation.md#10-smoke-checks).
+adds no row) — is the smoke path in [Installation](installation.md).
 
 ## 7. Day-2 operations
 
@@ -1037,61 +953,61 @@ guide: deprecations get at least two minor releases of notice; breaking
 changes require a major version (§D13 of the
 [platform design record](design/design-platform.md)).
 
-For a minor upgrade:
+For a minor upgrade, upgrade the umbrella release in one step:
 
-1. Apply the component charts in the dependency order of §4.2.
-2. The Operator runs a pre-upgrade CRD schema check
-   (`crdUpgrade.enabled=true`, the default) that **refuses** upgrades
-   removing or re-typing existing fields. It does not run on first
-   install.
-3. Mind Gate's database posture: a configured-but-unreachable
-   Postgres fails Gate's startup. Drain traffic from the old
-   replica before rolling, so the new replica starts with the
-   database available.
-4. **Never `kubectl patch` a chart-owned Service.** A manual
+```sh
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version <new> \
+  -n weftplane-system --reuse-values
+```
+
+The pre-upgrade secret-bootstrap hook, the post-upgrade DB-bootstrap hook,
+and the Gate VWC `caBundle` hook (post-install, pre-upgrade, post-upgrade,
+and post-rollback) are idempotent: they create only absent Secrets, reuse
+existing passwords, re-apply the same database contract, and skip the
+caBundle patch when it is already current. The pre-upgrade caBundle run syncs
+the value before Helm's server-side apply, so CA rotation does not conflict.
+The Operator runs a
+pre-upgrade CRD schema check (`crdUpgrade.enabled=true`, the default) that
+**refuses** upgrades removing or re-typing existing fields.
+
+Points to watch:
+
+1. **Gate's database posture.** A configured-but-unreachable Postgres fails
+   Gate's startup. Drain traffic from the old replica before rolling, so
+   the new replica starts with the database available.
+2. **Never `kubectl patch` a chart-owned Service.** A manual
    `kubectl patch svc … -p '{"spec":{"type":"NodePort"}}'` claims
-   `.spec.type` under its own field manager; the next
-   `helm upgrade` then fails server-side-apply on that field — even
-   when the values match, and neither `--take-ownership` nor a
-   `--force-conflicts` re-apply clears the co-ownership. Recover:
-   delete the conflicted object and re-run the upgrade — Helm
-   recreates it with clean field ownership (`kubectl -n <ns> delete svc
-   <name> --wait=false`; confirm it is gone before re-running — a pinned
-   NodePort can take a few seconds to release, and a too-fast upgrade
-   fails with `provided port is already allocated`, so wait and retry).
-   Stateless objects only — for anything
+   `.spec.type` under its own field manager; the next `helm upgrade` then
+   fails server-side-apply on that field — even when the values match, and
+   neither `--take-ownership` nor a `--force-conflicts` re-apply clears the
+   co-ownership. Recover by deleting the conflicted object and re-running
+   the upgrade (`kubectl -n <ns> delete svc <name> --wait=false`; confirm it
+   is gone before re-running). Stateless objects only — for anything
    stateful, front it with a dedicated Helm-unmanaged Service instead.
-   After a failed `helm upgrade`, also check the `default` namespace for
-   objects named after your release (a Helm 4 retry has been observed
-   creating the release's Service, Deployment, and NetworkPolicy there):
-   `kubectl -n default get deploy,svc,netpol -o name | grep <release>` —
-   delete exactly those and nothing else in `default`. Expose via the
-   chart's `service.type`/`service.nodePort` values (Core; Console ≥
-   1.0.5; Studio ≥ 1.0.1).
-5. **Changing a Secret's value does not restart anything.** Helm
-   re-renders the Deployment only when its *spec* changes; a rotated
-   DSN/token/key in an `existingSecret` is invisible to it. After any
-   secret-value change, roll the consumer explicitly
-   (`kubectl -n <ns> rollout restart deploy/<name>`) or the old
-   credential stays live in the pod's env. (Changing a chart env var
-   *value* — e.g. `--set pickupDisabled=0` — is a spec change and
-   does restart.)
-6. **Upgrading off a wedged chart-1.0.1 Operator release.** Its
-   pre-delete hook Job (`weftplane-operator-webhook-delete`, a shell-less
-   image) can never succeed, so plain `helm uninstall` blocks. Uninstall
-   with `--no-hooks`, then delete the hook-applied
-   `weftplane-operator-validation.agents.weftplane.io` VWC by hand — it
-   is not a release resource and no hook will remove it; left in place
-   it rejects every `agents.weftplane.io` write and collides with 1.0.2's
-   install. Any leftover hook Jobs/ServiceAccount/ConfigMap: delete by
-   hand. Full procedure:
-   [Troubleshooting §1](troubleshooting.md#helm-uninstall-of-a-wedged-101-operator-release-never-completes).
+   Expose via the chart's `service.type`/`service.nodePort` values (Core;
+   Console ≥ 1.0.5; Studio ≥ 1.0.1) or, preferably, the Ingress.
+3. **Changing a Secret's value does not restart anything.** Helm re-renders
+   a Deployment only when its *spec* changes; a rotated DSN/token/key in an
+   `existingSecret` is invisible to it. After any secret-value change, roll
+   the consumer explicitly (`kubectl -n <ns> rollout restart deploy/<name>`)
+   or the old credential stays live in the pod's env.
+4. **Upgrading off a wedged chart-1.0.1 Operator release.** Its pre-delete
+   hook Job (`weftplane-operator-webhook-delete`, a shell-less image) can
+   never succeed, so plain `helm uninstall` blocks. Uninstall with
+   `--no-hooks`, then delete the hook-applied
+   `weftplane-operator-validation.agents.weftplane.io` VWC by hand — it is
+   not a release resource and no hook will remove it; left in place it
+   rejects every `agents.weftplane.io` write and collides with 1.0.2's
+   install. See [Troubleshooting](troubleshooting.md#helm-uninstall-of-a-wedged-101-operator-release-never-completes).
+5. **Helm 4 retry byproducts.** After a failed `helm upgrade`, check the
+   `default` namespace for objects named after your release (a Helm 4 retry
+   has been observed creating the release's Service, Deployment, and
+   NetworkPolicy there): `kubectl -n default get deploy,svc,netpol -o name |
+   grep <release>` — delete exactly those and nothing else in `default`.
 
 For a major upgrade, run the new version side-by-side and migrate —
-the policy explicitly does not promise in-place major upgrades.
-
-No claim is made here about skipping releases; upgrade one minor at a
-time and validate between steps.
+the policy explicitly does not promise in-place major upgrades. Upgrade one
+minor at a time and validate between steps.
 
 ### 7.2 Credential rotation
 
@@ -1100,14 +1016,16 @@ What the platform documents today:
 | Credential | Rotation story |
 |---|---|
 | Core API tokens | Mandatory expiry; default 90 days, cap 365. Issue new, let old expire (or revoke via the API). |
-| Staged admin tokens (`wfp_boot_…`) | Single-use by design; re-mint via the `bootstrap.existingSecret` GitOps path (§6.1). Restage = `printf '%s'` (no trailing newline) **and roll the consumer Deployment** (§7.1 rule 5). |
-| Agent bootstrap tokens (`wfp_abt_…`) | Single-use by design; no re-issue API — a fresh cluster registration under a new name mints a new token (§6.3, Installation §8). The issued agent credential lives on a PVC and is not rotated by token restaging. |
-| Core verification keys | Add a `CORE_VERIFY_PEM_<kid>` key to an `extraEnvSecrets` Secret; both old and new `kid`s verify during the overlap. |
-| Gateway lease keys | Write the new key to `current.pem`, move the old to `previous.pem` — honored during the 90-day dual-key overlap. |
+| Staged admin tokens (`wfp_boot_…`) | Single-use by design; re-mint via the `core.bootstrap.existingSecret` GitOps path (§6.1). Restage with `printf '%s'` (no trailing newline) **and roll Core** (§7.1). |
+| Agent bootstrap tokens (`wfp_abt_…`) | Single-use by design; no re-issue API — a fresh cluster registration under a new name mints a new token (§6.3). The issued agent credential lives on a PVC and is not rotated by token restaging. |
+| Hook-created TLS leaves and signing keys | The hook never overwrites an existing Secret. To rotate one, delete that Secret and run `helm upgrade`; the hook re-creates it (signed by the existing `weftplane-platform-ca`). Roll the consumers afterward. |
+| Platform CA (`weftplane-platform-ca`) | Rotating the CA invalidates every leaf. Delete the CA Secret and the leaf Secrets, then `helm upgrade` to regenerate the whole set, and roll every consumer — a coordinated operation, not a rolling one. |
+| Core verification keys | Add a `CORE_VERIFY_PEM_<kid>` key to `core-spoke-clients`; both old and new `kid`s verify during the overlap. |
+| Gateway lease keys | Write the new key to `current.pem` and keep the old as `previous.pem`; during the 90-day dual-key overlap set `gateway.leaseKeys.previousKey: previous.pem` (the chart only mounts it when set — moving the file alone does nothing). Clear `previousKey` after the overlap. |
 | Agent signer keys | Dual-key: `cosign.pub` (current) and `cosign.next.pub` (next), 30-day rotation window. |
-| Provider keys | Update the `wp-{workspace}-{provider}` Secret (§3.4). |
-| Fleet signing key | Consumed from the `signingKey.secretName` Secret; no managed rotation flow exists — plan a Secret update + rollout window. |
-| mTLS leaf/client-CA certs | No managed rotation flow is documented; distribute new bundles per §5.1 and roll the referencing Secrets. |
+| Provider keys | Update the `wp-{workspace}-{provider}` Secret (§3.7). |
+| Fleet signing key | Delete `weftplane-fleet-signing-key` and `helm upgrade` to regenerate (or supply your own Secret); plan a rollout window. |
+| Embedded Postgres password | Rotate the role password in Postgres, update `weftplane-postgres-auth`, and roll the Postgres pod (or use `postgresql.auth.existingSecret`). |
 | Operator webhook CA (`weftplane-operator-webhook-cert`) | The Secret is the source of truth — upgrades **reuse** the stored pair (no admission gap). Deliberate rotation: delete the Secret, then `helm upgrade`. |
 
 Anything not in this table has no documented rotation procedure —
@@ -1120,15 +1038,17 @@ durability posture of each store:
 
 | State | Store | Durability notes |
 |---|---|---|
-| Catalog, audit, decisions, usage, IAM | Postgres schemas | Durable once §3.1 is configured; back up with your standard Postgres tooling |
-| Artifact blobs | External OCI registry | Durable per that registry's own posture |
+| Catalog, audit, decisions, usage, IAM | Postgres schemas | Durable on the embedded PVC (or your external database); back up with your standard Postgres tooling |
+| Artifact blobs | Embedded `weftplane-oci` PVC or external OCI registry | Durable per that registry's own posture |
 | Fleet rollout state | `weftplane-fleet-state` ConfigMap | Written best-effort at boot; **deleting it resets fleet state**, and Fleet's RBAC cannot recreate it — snapshot it before any namespace surgery |
 | Agent registration credential | PVC | Must survive rescheduling; the bootstrap token cannot be re-issued (§6.3), so losing the PVC means re-registering the cluster |
-| Registry (memory backend) / Gate approvals (no DB) / Gateway budgets (no PG) | In-process | Lost on restart (§3.2) |
+| Registry (memory backend) / Gate approvals (no DB) / Gateway budgets (no PG) | In-process | Lost on restart (§3.6) |
 
-Registry's migrations (`migrations/001_registry_schema.sql`,
-`002_idempotency.sql`) must be applied when standing up its database —
-it is not applied automatically by the chart.
+The embedded datastores are single-replica PVCs: back up the Postgres data
+directory with your standard tooling, and snapshot the OCI PVC (or use an
+external registry with its own durability). Registry's migrations are
+applied by the DB-bootstrap hook; they are not applied by the Registry
+server itself.
 
 ### 7.4 Observability
 
@@ -1136,9 +1056,9 @@ it is not applied automatically by the chart.
   (Core, Registry, Gate, Gateway, Lens on their probe ports; Fleet on
   ops 8081; the Console probes `/auth/config`).
 - **Usage and telemetry.** The Gateway emits usage to Lens over the
-  ingest token path (§4.10). Lens usage ingest is live by default;
-  OTel trace ingest requires `otlpBindings`. Request/response body
-  capture is off by default (`bodyCaptureDefault=false`) — enable
+  ingest token path (§4.5). Lens usage ingest is live by default;
+  OTel trace ingest requires `lens.otlpBindings`. Request/response body
+  capture is off by default (`gateway.bodyCaptureDefault=false`) — enable
   deliberately, since bodies may contain prompts and tool output.
 - **Audit.** Gate keeps an append-only, hash-chained decision/audit
   record (its Postgres schema); the condition writer stamps policy
@@ -1154,12 +1074,15 @@ behaviors below are implemented defaults, not bugs to work around.
 
 | Symptom | Cause |
 |---|---|
-| Fleet render fails | `replicaCount > 1` without `leaderElection.enabled=true` — and even that combination is unsupported (leader election is not implemented; see §8) |
-| Agent render fails | `hub.endpoint` missing, `cluster.name` missing, or egress CIDRs missing while `allowAnyEgress=false` |
+| Fleet render fails | `replicaCount > 1` without `leaderElection.enabled=true` — and even that combination is unsupported |
+| Agent render fails | `hub.endpoint` missing, or egress CIDRs missing while `allowAnyEgress=false` |
 | Operator render fails | `watchNamespaces` set without including the release namespace; kagent/custom-adapter enabled without required digest-pinned images or `workloadCommand` |
 | Gateway render fails | `gate.clientCertSecret`/`gate.caSecret` missing while `gate.url` is set; `postgres.credentialsSecret` missing while `postgres.host` is set; `leaseKeys.secretName` without `clusterName` |
 | Lens render fails | Neither of `database.url`/`database.urlSecret`; `queryTokens`/`cursorKey` mismatched; ingest-token settings inconsistent |
 | Core render fails | `database.existingSecret` unset |
+
+`cluster.name` is not render-required: the Agent render succeeds without it
+but registers with no cluster name, so set it explicitly (§4.8).
 
 **Startup (pod crashes or refuses to serve):**
 
@@ -1169,11 +1092,11 @@ behaviors below are implemented defaults, not bugs to work around.
 | Core OIDC routes return 503 | No `config.idpIssuer` — bootstrap/API-token auth still work |
 | Gate exits at boot | Configured Postgres unreachable (check §7.1 ordering) |
 | Gate refuses eval/audit/approvals on 9443 | No client-CA key on the serving secret (webhook + `/healthz` still answer) |
-| Fleet exits at boot | TLS secret set without a client-CA key, or signing-key Secret missing |
+| Fleet exits at boot | TLS secret set without a client-CA key, or the signing-key Secret is missing |
 | Agent exits at boot | Hub CA ConfigMap missing; signer key file missing while `signerKeys.secretName` is set |
 | Operator exits at boot | Adapter images not digest-pinned; kagent adapter enabled with empty gateway endpoint |
 | Lens exits at boot | `cursorKey` fails re-validation (must be ≥ 32 chars) |
-| **Gateway exits at boot** | **The `internalTls` trio is incomplete — 9443 is mTLS-only and fails fast (`WFP_INTERNAL_TLS_CERT/_KEY/_CLIENT_CA` must all be set)** |
+| **Gateway exits at boot** | **The `internalTls` trio is incomplete — 9443 is mTLS-only and fails fast** |
 
 **Runtime (requests denied):**
 
@@ -1183,30 +1106,48 @@ behaviors below are implemented defaults, not bugs to work around.
 | Agent server-side-apply fails Forbidden | Receiving namespace not in `rolebindingNamespaces` — upgrade the chart with the namespace listed |
 | Lens 9443 closed | `queryTokens`/`cursorKey` not configured |
 | Lens OTLP ingest closed | `otlpBindings` not configured (usage ingest unaffected) |
-| Gateway loses budgets/metering on restart | `postgres.host` unset — outbox is in-memory (§3.2) |
+| Gateway loses budgets/metering on restart | `postgres.host` unset — outbox is in-memory (§3.6) |
+
+Hook failures (secret-bootstrap, db-bootstrap, gate-vwc-cabundle), missing
+DSN Secrets, Ingress 404/502, Studio TLS/backend-protocol, and storage-class
+issues are covered in [Troubleshooting](troubleshooting.md).
 
 ### 7.6 Artifact publishing (v1.0.x limitation)
 
 Artifact-bearing AgentReleases cannot reach `PolicyCompliant` on v1.0.x:
 `wftctl publish` targets Core publish orchestration that Core v1.0.x does
-not implement (verified through v1.0.5; 404), the Registry's push plan is host-less while the CLI
-requires a host-qualified ref, and no push credentials are issued — so no
-Registry publish record can be created. Gate's baseline
-`publish-committed` rule therefore denies such releases by design; use
-pinless-inline definitions until publish ships
-([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
+not implement (verified through v1.0.5; 404), the Registry's push plan is
+host-less while the CLI requires a host-qualified ref, and no push
+credentials are issued — so no Registry publish record can be created.
+Gate's baseline `publish-committed` rule therefore denies such releases by
+design; use pinless-inline definitions until publish ships
+([Troubleshooting](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
 
 ## 8. Limitations
 
 Stated plainly, so you can plan around them:
 
-- **The umbrella chart installs nothing.** The per-component charts in
-  §4 are the supported install path.
+- **One umbrella release per cluster.** The Gate (`weftplane-gate-policy.weftplane.io`)
+  and Operator (`weftplane-operator-validation.agents.weftplane.io`)
+  ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a
+  second release in another namespace would collide on them. Run one
+  management-plane release per cluster.
+- **The embedded datastore is single-replica.** Postgres and the OCI
+  registry each run one replica on a `ReadWriteOnce` PVC with no HA,
+  replication, failover, or backup tooling. For production, use a managed
+  Postgres and an external OCI backend (or run your own HA instances).
+- **Studio is disabled by default.** Enabling it requires the first-run
+  admin and a `studio-sp` credential (§4.5, §6.1).
 - **Fleet is single-replica.** `replicaCount > 1` fails the render
   unless `leaderElection.enabled=true`, and leader election is not
   implemented — a two-replica pair with only the gate drops
   follower-landed status. There is no HA story for Fleet yet; its
   state lives in a single ConfigMap (§7.3).
+- **The Agent is not in the umbrella.** Workload clusters install the Agent
+  chart separately (§4.8).
+- **Per-component charts are an advanced/legacy path.** The umbrella chart
+  is the supported one-command install; installing components individually
+  requires manual datastore provisioning and secret staging (§4.7).
 - **No cosign/SBOM verification of released images or charts.** The
   platform verifies artifacts *inside* the platform (Gate policy,
   Agent signer keys), but there is no published verification story for

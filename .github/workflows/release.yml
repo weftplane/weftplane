@@ -2,10 +2,10 @@ name: release
 
 # Publish the umbrella Helm chart to GHCR (OCI) on version tags.
 #
-# Umbrella posture for v1.0.0 (lead ruling, 2026-11-26): the chart is
-# published AS A SKELETON with an honest NOTES.txt — per-component charts
-# are the supported install path for v1.0.0; umbrella composition lands
-# post-GA (plan §7 deviation amended by lead).
+# Since v1.1.0 the umbrella composes the full platform: eight OCI
+# dependencies plus the vendored Studio chart, embedded Postgres and OCI
+# registry, and idempotent secret/DB bootstrap hooks. `helm dependency build`
+# vendors the OCI subcharts into chart/weftplane/charts/ before packaging.
 # Phase 6 hardening (deliberately absent): cosign chart signing attaches
 # here per the platform supply-chain plan.
 on:
@@ -41,6 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           ver="${GITHUB_REF_NAME#v}"
+          helm dependency build chart/weftplane
           helm lint chart/weftplane
           helm package chart/weftplane --version "$ver" --app-version "$ver"
           helm push "weftplane-${ver}.tgz" "oci://ghcr.io/weftplane"

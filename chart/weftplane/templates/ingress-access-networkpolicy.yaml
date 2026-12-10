@@ -1,0 +1,78 @@
+{{- /*
+Additive NetworkPolicy for the ingress path.
+
+The component charts' own policies only admit in-cluster namespace peers:
+the Gateway's :8443 agent listener allows namespaces labelled
+weftplane.io/agent-namespace, and Studio's API allows the release namespace
+plus networkPolicy.allowedPeerNamespaces. An ingress controller in another
+namespace — and, more importantly, a cloud load balancer (ALB/NLB) whose
+traffic arrives from an address outside every namespaceSelector — is
+therefore dropped, which surfaces as 504s at the ingress.
+
+NetworkPolicy rules are additive, so this policy adds an allow rule for the
+public listener without weakening the rest of the component policy (egress
+stays governed by the component's own policy). Gateway :8443 is the
+token-authenticated agent listener; Studio's API is HTTPS. Set
+ingress.networkPolicy.controllerCIDR to narrow the admitted source to the
+controller/LB subnet in production. */}}
+{{- if and .Values.ingress.enabled .Values.ingress.networkPolicy.allowController }}
+{{- $ing := .Values.ingress }}
+{{- $gatewayIngress := dig "services" "gateway" "enabled" true $ing }}
+{{- $studioIngress := dig "services" "studio" "enabled" true $ing }}
+{{- if and $gatewayIngress .Values.gateway.enabled .Values.gateway.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-gateway-ingress-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: gateway
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: 8443
+          protocol: TCP
+{{- with .Values.ingress.networkPolicy.controllerCIDR }}
+      from:
+        - ipBlock:
+            cidr: {{ . }}
+{{- end }}
+{{- end }}
+{{- if and $studioIngress .Values.studio.enabled .Values.studio.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-studio-ingress-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: studio
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: studio
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      weftplane.io/studio: "true"
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: {{ .Values.studio.apiPort | default 9447 }}
+          protocol: TCP
+{{- with .Values.ingress.networkPolicy.controllerCIDR }}
+      from:
+        - ipBlock:
+            cidr: {{ . }}
+{{- end }}
+{{- end }}
+{{- end }}

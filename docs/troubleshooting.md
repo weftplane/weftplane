@@ -1,7 +1,10 @@
 # Troubleshooting
 
 Every entry below comes from a real install failure. The format is
-**symptom → cause → fix**. Sections: [install and rendering](#1-install-and-rendering),
+**symptom → cause → fix**. The supported install is the one-command umbrella
+chart, which runs three bootstrap hook Jobs as part of the release — most
+first-install failures now surface there rather than in hand-staged Secrets.
+Sections: [install, hooks, and rendering](#1-install-hooks-and-rendering),
 [bootstrap tokens and auth](#2-bootstrap-tokens-and-auth),
 [admission and policy](#3-admission-and-policy),
 [networking and exposure](#4-networking-and-exposure),
@@ -9,26 +12,255 @@ Every entry below comes from a real install failure. The format is
 [data, storage, and API behavior](#6-data-storage-and-api-behavior),
 and [benign log noise](#7-benign-log-noise-expected-messages).
 
-## 1. Install and rendering
+## 1. Install, hooks, and rendering
+
+### Secret-bootstrap Job fails (`weftplane-secret-bootstrap`)
+
+- **Symptom:** `helm install`/`helm upgrade` times out with
+  `failed pre-install: job failed: BackoffLimitExceeded` (or
+  `context deadline exceeded`); the release never reaches `deployed`. The
+  `weftplane-secret-bootstrap` Job shows `Failed`.
+- **Cause (any one of):**
+  1. The hook's images cannot be pulled — it runs `alpine/k8s:1.31.4` for
+     kubectl and `alpine/openssl:3.5.10` for openssl (§ below).
+  2. `bootstrap.secretBootstrap.platformCASecret` points at a Secret that
+     does not exist or lacks `ca.crt`/`ca.key`.
+  3. The hook ServiceAccount/Role cannot create Secrets in the namespace —
+     e.g. a restrictive admission policy, or the namespace was deleted
+     between Helm's create and the hook.
+  4. An existing Secret has a shape the hook does not expect. The hook
+     **never overwrites** an existing Secret, so a malformed pre-created
+     leaf (wrong keys) is left in place and the consumer later fails.
+- **Fix:** read the hook pod's logs per container — the Job has
+  `fetch-ca`, `material`, and `apply` containers:
+
+  ```sh
+  kubectl -n weftplane-system get job weftplane-secret-bootstrap
+  kubectl -n weftplane-system logs job/weftplane-secret-bootstrap -c fetch-ca
+  kubectl -n weftplane-system logs job/weftplane-secret-bootstrap -c material
+  kubectl -n weftplane-system logs job/weftplane-secret-bootstrap -c apply
+  ```
+
+  Fix the reported cause (mirror the images, correct the CA Secret, fix
+  RBAC), then re-run `helm upgrade --install`. The hook is idempotent: it
+  creates only absent Secrets, so a retry does not rotate anything.
+
+### DB-bootstrap Job fails (`weftplane-db-bootstrap`)
+
+- **Symptom:** `helm install`/`helm upgrade` times out; the
+  `weftplane-db-bootstrap` Job is `Failed` (backoffLimit is 0 — it does not
+  retry on its own). The release is not `deployed`.
+- **Cause (any one of):**
+  1. `pg_isready` never succeeded within `bootstrap.databaseBootstrap.timeoutSeconds`
+     (default 600) — Postgres not yet up, wrong host/port, or a cold managed
+     instance. The Job's `activeDeadlineSeconds` is `timeoutSeconds + 180`.
+     Helm's own default `--timeout` is 5 minutes, which expires before that
+     wait: pass `--timeout 15m` (at least `timeoutSeconds + 180`) on slow
+     links or cold managed databases.
+  2. The admin credentials are wrong or insufficient. With the embedded
+     datastore the hook reads `weftplane-postgres-auth` (key
+     `postgres-password`); with `postgresql.enabled=false` it reads
+     `externalDatabase.adminSecret` (keys named by
+     `adminUsernameKey`/`adminPasswordKey`). The admin must be a superuser,
+     or hold `CREATEDB` (the hook creates the database when absent) plus
+     `CREATEROLE` (for the `wp_*` roles).
+  3. `citext`/`pg_trgm` cannot be installed by that admin.
+  4. A pre-existing DSN Secret's user does not match the role the hook
+     expects (`wp_core`, `wp_gate`, `wp_gateway`, `wp_lens`, `wp_registry`,
+     `wp_studio`) — the hook aborts rather than rewriting credentials.
+  5. The external host is unreachable from the release namespace
+     (NetworkPolicy, firewall, or TLS required — see the TLS entry in §6).
+- **Fix:** read the bootstrap container's log, then correct the input:
+
+  ```sh
+  kubectl -n weftplane-system get job weftplane-db-bootstrap
+  kubectl -n weftplane-system logs job/weftplane-db-bootstrap -c wait-and-bootstrap
+  kubectl -n weftplane-system logs job/weftplane-db-bootstrap -c apply-secrets
+  ```
+
+  Raise `bootstrap.databaseBootstrap.timeoutSeconds` and pass a matching
+  Helm `--timeout` (e.g. `--timeout 15m`) for slow links or cold managed
+  databases, verify the admin Secret, and make sure any DSN Secret
+  you pre-created names the role the hook expects. Re-run the upgrade. If
+  you disabled `bootstrap.databaseBootstrap.enabled`, the contract is not
+  created — see [the datastore appendix](appendix-datastore.md) for the
+  manual role/schema SQL.
+
+### Gate VWC `caBundle` empty — every agent CR write denied
+
+- **Symptom:** immediately after a fresh install, every
+  `agents.weftplane.io` create/update is rejected (the apiserver cannot
+  verify Gate's serving cert); `kubectl get validatingwebhookconfiguration
+  weftplane-gate-policy.weftplane.io -o jsonpath='{.webhooks[0].clientConfig.caBundle}'`
+  prints nothing.
+- **Cause:** the Gate chart reads `caBundle` from the serving Secret with a
+  render-time `lookup`, but Helm renders every manifest before the
+  pre-install `weftplane-secret-bootstrap` hook creates `gate-serving-tls`.
+  The umbrella's `weftplane-gate-vwc-cabundle` hook Job (post-install,
+  pre-upgrade, post-upgrade, post-rollback) patches it from the Secret; this
+  entry applies when that hook failed, was disabled, or Gate was enabled by a
+  later upgrade without the hook running.
+- **Fix:** check the hook Job and re-run the upgrade:
+
+  ```sh
+  kubectl -n weftplane-system get job weftplane-gate-vwc-cabundle
+  kubectl -n weftplane-system logs job/weftplane-gate-vwc-cabundle
+  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.1.0 \
+    -n weftplane-system --reuse-values
+  ```
+
+  The hook is idempotent (it skips when the value already matches) and
+  skips cleanly when the VWC does not exist (`gate.webhook.enabled=false`).
+  If you run hooks disabled, patch by hand:
+  `CA=$(kubectl -n weftplane-system get secret gate-serving-tls -o
+  jsonpath='{.data.ca\.crt}')` then
+  `kubectl patch validatingwebhookconfiguration
+  weftplane-gate-policy.weftplane.io --type=json -p="[{\"op\":\"replace\",
+  \"path\":\"/webhooks/0/clientConfig/caBundle\",\"value\":\"$CA\"}]"`.
+
+### First install times out with `Progress deadline exceeded` (`--wait`)
+
+- **Symptom:** `helm install … --wait` fails after the timeout with
+  `resource Deployment/weftplane-system/weftplane-core not ready … Progress
+  deadline exceeded`, several pods sit in `CreateContainerConfigError`
+  (`secret "weftplane-core-db" not found`), and the `weftplane-db-bootstrap`
+  / `weftplane-gate-vwc-cabundle` Jobs never ran.
+- **Cause:** with `--wait`, Helm waits for the release workloads before it
+  runs the post-install hooks. Those workloads mount DSN Secrets that the
+  post-install `db-bootstrap` hook creates, so the wait can never succeed
+  and the hooks are never reached.
+- **Fix:** install without `--wait` (the documented command does not use
+  it). `helm install` already blocks until the hook Jobs complete. If a
+  release was left failed by `--wait`, run `helm upgrade` (no `--wait`)
+  against the same chart to run the post-upgrade hooks, or uninstall and
+  reinstall without `--wait`.
+
+### `helm upgrade` fails: `conflict … .webhooks[name="policy.weftplane.io"].clientConfig.caBundle`
+
+- **Symptom:** an upgrade of an existing release fails with
+  `Apply failed with 1 conflict: conflict with "kubectl-patch" … clientConfig.caBundle`.
+- **Cause:** the stored `caBundle` was changed out of band (manual patch,
+  another controller) so it differs from what Helm renders from
+  `gate-serving-tls`. Helm 4 applies server-side and refuses to overwrite a
+  field owned by another manager.
+- **Fix:** the `weftplane-gate-vwc-cabundle` pre-upgrade hook re-syncs
+  `caBundle` from the Secret before Helm applies, so current chart versions
+  do not hit this. If it still occurs (hooks disabled or an older chart),
+  run `helm upgrade … --force-conflicts`, or restore the value first:
+  `CA=$(kubectl -n weftplane-system get secret gate-serving-tls -o
+  jsonpath='{.data.ca\.crt}')` and
+  `kubectl patch validatingwebhookconfiguration
+  weftplane-gate-policy.weftplane.io --type=json -p="[{\"op\":\"replace\",
+  \"path\":\"/webhooks/0/clientConfig/caBundle\",\"value\":\"$CA\"}]"`.
+
+### Hook images fail to pull (`alpine/k8s`, `alpine/openssl`, `postgres`, `registry`)
+
+- **Symptom:** the hook pods are stuck in `ImagePullBackOff`/
+  `ErrImagePull`; the install times out. Or the embedded datastore pods
+  cannot pull `postgres:17.6-alpine` / `registry:2.8.3`.
+- **Cause:** the cluster cannot reach Docker Hub/GHCR (air-gapped or
+  restricted egress), or you are pulling through a private mirror that
+  requires credentials. **The hook Jobs expose no `imagePullSecrets`
+  value** — they rely on node-level pull credentials or an anonymously
+  pullable mirror.
+- **Fix:** mirror the images and override every image the hooks and
+  embedded datastores use:
+
+  ```sh
+  --set bootstrap.secretBootstrap.kubectlImage=<mirror>/alpine/k8s:1.31.4 \
+  --set bootstrap.secretBootstrap.opensslImage=<mirror>/alpine/openssl:3.5.10 \
+  --set bootstrap.databaseBootstrap.postgresImage=<mirror>/postgres:17.6-alpine \
+  --set bootstrap.databaseBootstrap.kubectlImage=<mirror>/alpine/k8s:1.31.4 \
+  --set postgresql.image.repository=<mirror>/postgres \
+  --set postgresql.image.tag=17.6-alpine \
+  --set ociRegistry.image.repository=<mirror>/registry \
+  --set ociRegistry.image.tag=2.8.3
+  ```
+
+  For an authenticated mirror, configure node-level image pull credentials
+  (the hook Jobs cannot mount a pull Secret), or use an anonymously
+  pullable internal mirror.
+
+### Pods stuck `CreateContainerConfigError` on a missing DSN Secret
+
+- **Symptom:** Core, Gate, Gateway, Lens, Registry, or Studio pods never
+  start; `kubectl describe pod` shows `CreateContainerConfigError` and a
+  `secret "…-db" not found` (or `gateway-db-creds` / `studio-sp`).
+- **Cause:** the DB-bootstrap hook did not create the DSN Secret. That
+  happens when `bootstrap.databaseBootstrap.enabled=false`, the Job failed
+  (previous entry), Studio was enabled without the hook ever running with
+  `studio.enabled=true`, or you installed the components individually
+  without the umbrella hooks.
+- **Fix:** re-run the umbrella install/upgrade with the hooks enabled and
+  let the post-install/post-upgrade Job create the Secrets. If you run
+  hooks-disabled deliberately, create each DSN Secret yourself with the
+  role/password the database contract expects (see
+  [the datastore appendix](appendix-datastore.md)). For Studio, enable it
+  only after the first-run admin exists and `studio-sp` has been created —
+  then the post-upgrade hook creates `studio-db` and `studio-tls`.
+
+### PVCs stay `Pending` — no usable StorageClass
+
+- **Symptom:** `weftplane-postgres-0` never schedules, or the
+  `weftplane-oci` Deployment's PVC stays `Pending`; the datastore pods log
+  `no persistent volumes available` / `pod has unbound immediate
+  PersistentVolumeClaims`.
+- **Cause:** the cluster has no default StorageClass, or the class named
+  in `postgresql.persistence.storageClassName` /
+  `ociRegistry.persistence.storageClassName` does not exist or cannot
+  provision `ReadWriteOnce` volumes.
+- **Fix:** check what the cluster offers and pin a class that exists:
+
+  ```sh
+  kubectl get storageclass
+  ```
+
+  ```sh
+  --set postgresql.persistence.storageClassName=<class> \
+  --set ociRegistry.persistence.storageClassName=<class>
+  ```
+
+  On cloud clusters use the block-storage class (for example an EBS-backed
+  class on EKS, or a managed disk class on AKS). `persistence.enabled=false`
+  is for disposable dev installs only — it loses all state on pod restart.
+
+### The first chart that renders into `weftplane-system` fails: `namespaces "weftplane-system" not found`
+
+- **Symptom:** the first `helm install` of a chart errors with
+  `namespaces "weftplane-system" not found`; the immediate retry then
+  fails with `cannot reuse a name, still in use`.
+- **Cause:** Gate renders its sandboxruns Role there by default, and Core
+  renders its sandbox Role there — both are namespaced resources that need
+  the namespace to exist. The failed attempt still registers the release
+  name, so the retry is rejected until the failed release is removed. The
+  umbrella avoids this with `--create-namespace`; per-component installs
+  do not.
+- **Fix:** create the namespace, remove the failed release, re-install:
+
+  ```sh
+  kubectl create namespace weftplane-system
+  helm uninstall <release> -n weftplane-system
+  # re-run the install command (umbrella: add --create-namespace)
+  ```
 
 ### Operator release stuck `failed`, pod healthy
 
-- **Symptom:** `helm status operator` reports `failed` — "Job
-  weftplane-operator-webhook-apply … context deadline exceeded" — while
-  `kubectl -n weftplane rollout status deploy/weftplane-operator` is green.
+- **Symptom:** on the legacy per-component path, `helm status operator`
+  reports `failed` — "Job weftplane-operator-webhook-apply … context
+  deadline exceeded" — while the operator Deployment is green.
 - **Cause:** operator chart **1.0.1** ran the validating-webhook apply as a
   post-install hook Job whose pinned kubectl image has no shell — the Job
   can never start, Helm's hook deadline expires, and the release is marked
   failed (cosmetic: every other resource is deployed and healthy).
-- **Fix:** upgrade to chart **1.0.2**. The webhook configuration ships as a
-  regular chart resource — `helm install` alone yields working admission,
-  no post-install step, and the release goes `deployed`. The stale `failed`
-  status clears on the next `helm upgrade`.
+- **Fix:** upgrade to chart **1.0.2** (the umbrella ships it). The webhook
+  configuration ships as a regular chart resource — `helm install` alone
+  yields working admission, no post-install step, and the release goes
+  `deployed`. The stale `failed` status clears on the next `helm upgrade`.
 
 ### `helm uninstall` of a wedged 1.0.1 operator release never completes
 
 - **Symptom:** removing the old release — `helm uninstall operator -n
-  weftplane` — stalls in the pre-delete phase and never finishes.
+  weftplane-system` — stalls in the pre-delete phase and never finishes.
 - **Cause:** chart **1.0.1** ships a pre-delete hook Job
   (`weftplane-operator-webhook-delete`) that runs `/bin/sh` on the same
   shell-less kubectl image as the install hook — the pod can never start,
@@ -43,24 +275,24 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   chart 1.0.2's own VWC (`resource already exists`):
 
   ```sh
-  helm uninstall operator -n weftplane --no-hooks
+  helm uninstall operator -n weftplane-system --no-hooks
   kubectl delete validatingwebhookconfiguration \
     weftplane-operator-validation.agents.weftplane.io --ignore-not-found
-  kubectl -n weftplane delete job weftplane-operator-webhook-apply \
+  kubectl -n weftplane-system delete job weftplane-operator-webhook-apply \
                                   weftplane-operator-webhook-delete \
                                   --ignore-not-found
-  kubectl -n weftplane delete serviceaccount \
+  kubectl -n weftplane-system delete serviceaccount \
     weftplane-operator-webhook-hook --ignore-not-found
-  kubectl -n weftplane delete configmap \
+  kubectl -n weftplane-system delete configmap \
     weftplane-operator-webhook-vwc --ignore-not-found
   ```
 
   The two hook Jobs, the `weftplane-operator-webhook-hook`
   ServiceAccount, and the `weftplane-operator-webhook-vwc` ConfigMap are
   hook-created and not release-managed — verify with
-  `kubectl -n weftplane get jobs,sa,cm | grep webhook` and delete what
-  remains. (The ClusterRole and Binding are regular chart resources and
-  go with the release.)
+  `kubectl -n weftplane-system get jobs,sa,cm | grep webhook` and delete
+  what remains. (The ClusterRole and Binding are regular chart resources
+  and go with the release.)
 
 ### `failed calling webhook … could not find the requested resource`
 
@@ -83,12 +315,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 ### `ImagePullBackOff` from `ghcr.io/weftplane/…`
 
 - **Symptom:** kubelet: `failed to fetch anonymous token … 401 Unauthorized`.
-- **Cause:** the image tag does not exist publicly. The charts and images
-  live in **different tag spaces** — bare `1.0.1` is the chart tag, the
-  image tag is `v1.0.1`. Two special cases: the Console **image** package
-  is bare `console` (`ghcr.io/weftplane/console:v1.0.5`), and the Studio
-  image is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart is 1.0.1;
-  its default image tag stays `v1.0.0`).
+- **Cause:** the image tag does not exist publicly. Charts and images live
+  in **different tag spaces** — bare `1.0.5` is the chart tag, the image
+  tag is `v1.0.5`. Two special cases: the Console **image** package is
+  bare `console` (`ghcr.io/weftplane/console:v1.0.5`), and the Studio image
+  is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart is 1.0.1; its
+  default image tag stays `v1.0.0`).
 - **Fix:** probe the package anonymously, then pin a tag that exists:
 
   ```sh
@@ -97,44 +329,26 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   ```
 
   (A bare `curl https://ghcr.io/v2/...` always 401s — fetch the anonymous
-  token first.)
+  token first.) Charts and images are public; you should not need
+  credentials to pull the released artifacts.
 
 ### Helm 4 refuses to adopt a pre-created ServiceAccount
 
-- **Symptom:** `helm install gate …` fails with an ownership/adopt error on
-  `weftplane-gate`.
+- **Symptom:** `helm install` fails with an ownership/adopt error on a
+  ServiceAccount the chart wants to create (e.g. `weftplane-gate`).
 - **Cause:** the ServiceAccount already exists (staged by tooling or a
   previous install) and Helm 4 will not adopt it silently.
-- **Fix:** `helm upgrade --take-ownership` (or install with it). Adopting
-  does **not** clear field-manager ownership on patched fields — see
+- **Fix:** `helm upgrade --install --take-ownership`. Adopting does **not**
+  clear field-manager ownership on patched fields — see
   [the `.spec.type` conflict](#helm-upgrade-fails-with-a-spectype-field-manager-conflict).
 
 ### Datastore Service rejected: `spec.ports[0].name: Required value`
 
-- **Symptom:** `kubectl apply` of your datastore manifests fails on the
+- **Symptom:** `kubectl apply` of your own datastore manifests fails on the
   Service.
 - **Cause:** multi-port Services require named ports.
 - **Fix:** give every port a `name` (e.g. `http`, `tcp-postgres`) and
   re-apply.
-
-### The first chart that renders into `weftplane-system` fails: `namespaces "weftplane-system" not found`
-
-- **Symptom:** the first `helm install` of any chart errors with
-  `namespaces "weftplane-system" not found`; the immediate retry then
-  fails with `cannot reuse a name, still in use`.
-- **Cause:** Gate renders its sandboxruns Role there by default (§6.2);
-  Core renders its sandbox Role there (§6.4) — both are namespaced
-  resources that need the namespace to exist. The failed attempt still
-  registers the release name, so the retry is rejected until the failed
-  release is removed.
-- **Fix:** create both namespaces, remove the failed release, re-install:
-
-  ```sh
-  kubectl create namespace weftplane
-  kubectl create namespace weftplane-system
-  helm uninstall <release> -n weftplane
-  # re-run the install command
-  ```
 
 ### Render-time failures (install/upgrade refuses to render)
 
@@ -146,12 +360,34 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 | Gateway render fails | `gate.clientCertSecret`/`gate.caSecret` missing while `gate.url` is set; `postgres.credentialsSecret` missing while `postgres.host` is set; `leaseKeys.secretName` without `clusterName` |
 | Lens render fails | Neither `database.url` nor `database.urlSecret`; `queryTokens`/`cursorKey` inconsistent |
 | Core render fails | `database.existingSecret` unset |
+| Studio render fails | `studio.enabled=true` without `tls.existingSecret`/`core.url`; executor enabled without `evalModel` and `replicaCount: 1` |
 
 ## 2. Bootstrap tokens and auth
 
+### Bootstrap token is missing or expired
+
+- **Symptom:** the Console pickup or `wftctl login --bootstrap-token`
+  rejects the token; `weftplane-core-bootstrap` is absent, or redemption
+  returns `invalid`/`expired`.
+- **Cause:** the token is single-use and lives for 24 hours; it was already
+  redeemed, or the Secret was deleted. Core mints it at first startup, so a
+  Core pod that has never booted leaves it absent.
+- **Fix:** read it fresh from the Secret (never from logs):
+
+  ```sh
+  kubectl -n weftplane-system get secret weftplane-core-bootstrap \
+    -o jsonpath='{.data.token}' | base64 -d
+  ```
+
+  If it is gone or expired, re-mint through the GitOps path
+  (`core.bootstrap.existingSecret` with a `wfp_boot_…` value) and roll
+  Core, or recreate the first-run flow from the Core REST API
+  (`POST /v1/auth/bootstrap/session`). The umbrella does not re-mint a
+  burned token on its own.
+
 ### 401 everywhere on a token you staged yourself
 
-- **Symptom:** every API call 401s; (core ≥ 1.0.3) the response says the
+- **Symptom:** every API call 401s; (Core ≥ 1.0.3) the response says the
   token must start with `wfp_boot_`.
 - **Cause:** Core **prefix-checks the raw submitted token** before hashing.
   A bare `openssl rand -hex 24` value — however strong — is worthless.
@@ -159,12 +395,15 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   `wfp_boot_`:
 
   ```sh
-  kubectl -n weftplane create secret generic weftplane-core-admin-recovery \
-    --from-literal=token="wfp_boot_$(openssl rand -hex 24)"
+  printf 'wfp_boot_%s' "$(openssl rand -hex 24)" > admin-recovery-token.txt
+  chmod 600 admin-recovery-token.txt
+  kubectl -n weftplane-system create secret generic weftplane-core-admin-recovery \
+    --from-file=token=admin-recovery-token.txt
+  rm -f admin-recovery-token.txt
   ```
 
-  Then point the Core chart at it (`--set bootstrap.existingSecret=…`) or
-  apply it to the secret Core already references and roll Core (next
+  Then point the Core chart at it (`core.bootstrap.existingSecret=…`) or
+  apply it to the Secret Core already references and roll Core (next
   entry). Tokens minted by Core itself (`weftplane-core-bootstrap`, or the
   token returned by `POST /v1/clusters`) are always prefixed correctly.
 
@@ -178,7 +417,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
   ```sh
   printf '%s' "$TOKEN" > token.txt
-  kubectl -n weftplane create secret generic <secret> --from-file=token=token.txt
+  kubectl -n weftplane-system create secret generic <secret> --from-file=token=token.txt
   ```
 
   Core **1.0.3+** trims whitespace from staged tokens at startup and from
@@ -197,25 +436,27 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** roll the consumer explicitly:
 
   ```sh
-  kubectl -n weftplane rollout restart deploy/weftplane-core
-  kubectl -n weftplane rollout status  deploy/weftplane-core
+  kubectl -n weftplane-system rollout restart deploy/weftplane-core
+  kubectl -n weftplane-system rollout status  deploy/weftplane-core
   ```
 
   (By contrast, changing a chart **env var value** — e.g.
-  `--set pickupDisabled=0` — is a Deployment-spec change and does restart.)
+  `--set console.pickupDisabled=0` — is a Deployment-spec change and does
+  restart.)
 
 ### Console has no pickup login
 
 - **Symptom:** the Console login page offers no "Sign in with bootstrap
   token" / session-pickup option.
-- **Cause:** chart default `pickupDisabled: "1"` — pickup is disabled in
-  the shipped posture.
+- **Cause:** on a per-component install (or if you overrode it),
+  `pickupDisabled` is `"1"`. The umbrella sets `pickupDisabled: "0"`, so
+  pickup is enabled by default in the one-command install.
 - **Fix:** `helm upgrade console --set pickupDisabled=0` (env change —
   restarts the pod), or configure the `idp` block for OIDC login instead.
   Confirm with the config probe (note the required header):
 
   ```sh
-  kubectl -n weftplane run probe --rm -it --image=curlimages/curl --restart=Never -- \
+  kubectl -n weftplane-system run probe --rm -it --image=curlimages/curl --restart=Never -- \
     curl -s -H 'x-weftplane-console: 1' http://weftplane-console/auth/config
   # {"idpEnabled":false,"pickupEnabled":true,"client":"console"}
   ```
@@ -229,7 +470,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** do not use the keyring value directly. Use `wftctl` (it
   refreshes transparently via `POST /v1/auth/sessions/refresh` — rotating
   refresh token, old one valid in a grace window), or mint a proper API
-  token ([Configuration §1.1](configuration.md#1-workspaces-projects-and-roles)).
+  token ([Configuration §1.1](configuration.md#11-service-accounts-and-tokens)).
 
 ### `422 {"subject.type": "unknown subject type"}` on role binding
 
@@ -251,7 +492,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** `wftctl login` (device flow) and ID-token exchange fail with
   503.
-- **Cause:** no `config.idpIssuer` on Core.
+- **Cause:** no `core.config.idpIssuer` on Core.
 - **Fix:** set the issuer, or keep using bootstrap/API-token auth — both
   work without OIDC by design.
 
@@ -261,9 +502,11 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** Gate denies everything, with the deny reason naming the
   record input.
-- **Cause:** `registry.url` unset — fail-closed by design.
+- **Cause:** `registry.url` unset — fail-closed by design. (The umbrella
+  wires `registry.url: http://weftplane-registry:8080`; this bites
+  per-component installs or a deliberate override.)
 - **Fix:** point it at the Registry (in-cluster:
-  `http://weftplane-registry.weftplane.svc.cluster.local:8080`).
+  `http://weftplane-registry:8080`).
 
 ### Gate refuses eval/audit/approvals on 9443
 
@@ -272,7 +515,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   unset) — the identity-bearing surfaces refuse to serve, loudly logged at
   boot.
 - **Fix:** put the client-CA bundle in the serving Secret and set
-  `tls.clientCAKey=ca.crt`.
+  `tls.clientCAKey=ca.crt`. The umbrella hook creates
+  `gate-serving-tls` with `ca.crt`; a hand-staged Secret must match.
 
 ### Every run denies `policy-unavailable`, and the Gateway log is silent
 
@@ -282,18 +526,23 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   with the hostname as the *scheme* and an empty host. The client builds
   fine, then every fetch dies client-side ("unsupported protocol scheme")
   without logging.
-- **Fix:** always write the scheme — `https://weftplane-gate.…:9443`. This
-  applies to every internal URL the Gateway dials.
+- **Fix:** always write the scheme — `https://weftplane-gate:9443`. This
+  applies to every internal URL the Gateway dials. The umbrella's defaults
+  are already fully qualified; check overrides.
 
 ### A `require-approval` resource parks forever
 
 - **Symptom:** the CR sits unrendered; no `PolicyCompliant` condition ever
   appears.
-- **Cause:** Gate's condition writer is disabled (`conditionWriter.enabled=false`)
-  — writer-off plus a require-approval verdict parks by design.
-- **Fix:** leave the condition writer enabled (default), and grant the
-  approval via Gate's approvals API (or the Console's approvals inbox).
-  For namespaces no static list can name (per-run `wp-sbx-*`), set
+- **Cause:** Gate's condition writer is disabled
+  (`conditionWriter.enabled=false`) — writer-off plus a require-approval
+  verdict parks by design. Alternatively, the writer is enabled but the
+  resource's namespace is not in `conditionWriter.namespaces` (the umbrella
+  default is `[]`).
+- **Fix:** leave the condition writer enabled (default), add the agent
+  namespace to `conditionWriter.namespaces`, and grant the approval via
+  Gate's approvals API (or the Console's approvals inbox). For namespaces
+  no static list can name (per-run `wp-sbx-*`), set
   `conditionWriter.clusterScoped: true`.
 
 ### A release parks `waiting for a policy gate decision (PolicyCompliant absent)`
@@ -311,10 +560,11 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
      so Gate never evaluates and `PolicyCompliant` is never stamped.
      Check `kubectl get validatingwebhookconfigurations
      weftplane-gate-policy.weftplane.io` — absent means upgrade the gate
-     chart to 1.0.3 (§4.4).
-  2. Gate's condition-writer has **no binding**. The chart default
+     chart to 1.0.4.
+  2. Gate's condition-writer has **no binding**. The umbrella default
      (`conditionWriter.clusterScoped=false`, `namespaces=[]`) renders
-     the ClusterRole but binds it nowhere, so Gate can never stamp.
+     the ClusterRole but binds it nowhere, so Gate can never stamp until
+     you list the agent namespace(s).
   3. Core→Gate advisory eval does **not** stamp anything — the stamp
      comes from Gate's condition writer driven by admission. If Core is
      crash-looping on missing `CORE_GATE_*` material
@@ -359,16 +609,16 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     wait after an upgrade). On a fresh install check the metric and the
     VWC presence above.
   - **Binding:** `kubectl get clusterrolebinding | grep condition-writer`
-    — absent means Gate was installed without
-    `conditionWriter.clusterScoped=true` (§6.2); `helm upgrade` the
-    release to add it.
-  - **Gate logs:** `kubectl -n weftplane logs deploy/weftplane-gate |
+    — absent means Gate has no namespace binding; add the agent namespace
+    to `gate.conditionWriter.namespaces` (or
+    `conditionWriter.clusterScoped=true`) and `helm upgrade`.
+  - **Gate logs:** `kubectl -n weftplane-system logs deploy/weftplane-gate |
     grep -iE 'admission|eval|stamp|tls'` — admission/evaluation activity,
     no handshake errors.
   - **Core→Gate mTLS (health):** the `core-spoke-clients` Secret carries
     `CORE_GATE_CLIENT_CERT`/`CORE_GATE_CLIENT_KEY`/`CORE_GATE_CA` and
     Core was rolled after staging (a Secret value change is not a
-    pod-spec change); check `kubectl -n weftplane logs
+    pod-spec change); check `kubectl -n weftplane-system logs
     deploy/weftplane-core` for the startup error. This fixes Core's
     health, not the stamp path.
   - **Audit write (<= 1.0.2):** a no-rules allow may be denied with
@@ -383,8 +633,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   - **Publish record (v1.0.x):** if the release is `PolicyBlocked`,
     check whether its digest has a Registry publish record. On v1.0.x
     there is no supported way to create one (see the publish limitation
-    in [Installation §10](installation.md#10-smoke-checks)), so parking
-    is fail-closed by design — not a misconfiguration.
+    in [Administration](administration.md)), so parking is fail-closed by
+    design — not a misconfiguration.
 
 ### A create/update is denied by the Gate webhook
 
@@ -397,7 +647,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   `gate.baseline.default-deny` (no matching policy; see the entry
   below). Artifact-bearing releases whose digest has no Registry publish
   record are expected to be denied on v1.0.x (the publish limitation,
-  [Installation §10](installation.md#10-smoke-checks)). A fresh install
+  [Administration](administration.md)). A fresh install
   with `registry.url` unset denies every artifact-bearing write
   (pinless-inline definitions are exempt from the digest/publish baseline
   but still need an allow pack). A Gate outage with `failurePolicy: Fail`
@@ -436,10 +686,11 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   kind). A row with `principal_id` NULL is an explicit deny (deny-wins
   across all clusters):
   ```sh
-  kubectl -n weftplane-infra exec statefulset/weftplane-postgres -- \
-    psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','<k8s-principal>','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
+  kubectl -n weftplane-system exec statefulset/weftplane-postgres -- \
+    psql -U postgres -d weftplane -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','<k8s-principal>','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
   ```
-  The target above is the Appendix datastore; adjust it if yours differs.
+  The target above is the embedded datastore; adjust it if yours differs
+  (for example an external managed Postgres reached with your own client).
   `psql -U postgres` is a superuser connection — the owning app role
   (`wp_core`) can also insert; this direct DB write bypasses Core's audit
   trail. Do not map broad principals (`system:admin`) unless intended —
@@ -485,12 +736,14 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   cert against system roots and reports absent (`curl` rc=60 while
   `curl -k` → 200 is diagnostic evidence only). With `CORE_GATE_URL`
   empty the reachability leg is a TCP dial to the Service endpoint.
-- **Fix:** upgrade Core to **1.0.5** (chart and image; 1.0.4 fixes the
-  PEM-body trust but not the mounted-path shape), ensure
-  `CORE_GATE_CA` is staged in `core-spoke-clients` (a Secret change
-  needs a Core pod restart), and check the VWC in both modes. The probe
-  runs at startup and every 5 minutes — restart the Core pod or wait
-  after the upgrade.
+- **Fix:** the umbrella ships Core **1.0.5** and stages
+  `CORE_GATE_CA` in `core-spoke-clients` via the secret-bootstrap hook;
+  verify the Secret carries `CORE_GATE_CA` and that Core was rolled after
+  any manual change (a Secret change needs a Core pod restart), and check
+  the VWC in both modes. On a hand-staged install, upgrade Core to
+  **1.0.5** (chart and image; 1.0.4 fixes the PEM-body trust but not the
+  mounted-path shape). The probe runs at startup and every 5 minutes —
+  restart the Core pod or wait after the upgrade.
 
 ### Core logs it rejects Gate's serving cert (`policyEnforced=false`)
 
@@ -498,62 +751,134 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Cause:** the Gate→Core client leaf is not signed by the client-CA
   bundle in Core's TLS secret, or its SAN/CN does not match the pinned
   identity (`sa/gate`).
-- **Fix:** re-mint the leaf against the right CA and subject (see the
-  client-leaf recipe in
-  [Installation §4](installation.md#4-generating-key-material)) — mind the
-  escaped-slash CN below.
+- **Fix:** the umbrella hook creates a matching set — if you overrode
+  `bootstrap.secretBootstrap.platformCASecret` or hand-staged the
+  material, re-mint the leaf against the right CA and subject. The
+  easiest recovery is to delete the mismatched leaf Secret and
+  `helm upgrade` so the hook re-creates it against the existing platform
+  CA, then roll Core and Gate.
 
 ## 4. Networking and exposure
 
+### Ingress returns 404
+
+- **Symptom:** `curl https://console.<domain>/` returns the ingress
+  controller's default 404 page.
+- **Cause:** the Host header does not match any Ingress rule, or no
+  controller is serving the class. The umbrella creates one Ingress per
+  enabled public component under `ingress.domain` (default
+  `weftplane.local`): `console.`, `core.`, `gateway.`, and `studio.` when
+  enabled. The registry route is off by default (the Registry API is
+  unauthenticated); enable it with `ingress.services.registry.enabled=true`.
+  The chart defaults `ingress.className` to `nginx`.
+- **Fix:** check the rendered rules and the class:
+
+  ```sh
+  kubectl -n weftplane-system get ingress
+  kubectl -n weftplane-system describe ingress <name>
+  kubectl get ingressclass -o wide   # CLASS column
+  ```
+
+  If the Ingress `CLASS` column shows `<none>` and `ingress.className` is
+  `""`, the controller must claim class-less Ingresses through its default
+  IngressClass. ingress-nginx installed from the plain manifests does not
+  annotate `nginx` with
+  `ingressclass.kubernetes.io/is-default-class: "true"`, and logs
+  `Ignoring ingress … does not contain a valid IngressClass` — every host
+  404s. Either set `ingress.className` to the controller's class (e.g.
+  `nginx`, `alb`, `istio`) or mark the class default:
+
+  ```sh
+  kubectl annotate ingressclass nginx \
+    ingressclass.kubernetes.io/is-default-class=true
+  ```
+
+  Confirm DNS/`/etc/hosts` points the host at the controller. Override a
+  host with `ingress.hosts.<component>`.
+
+### Ingress returns 502/504
+
+- **Symptom:** the Ingress answers 502 Bad Gateway or 504 Gateway Timeout
+  for a component that is healthy in-cluster.
+- **Cause (any one of):**
+  1. The controller cannot reach the Service — a NetworkPolicy drop.
+     The Gateway (`:8443`) and Studio (`:9447`) charts admit only
+     in-cluster namespace peers; an ingress controller in another
+     namespace, or a cloud load balancer whose traffic originates outside
+     every namespace selector, is dropped. The umbrella renders an
+     additive policy (`<release>-gateway-ingress-access`, plus
+     `-studio-ingress-access`) when `ingress.networkPolicy.allowController=true`
+     (the default).
+  2. The backend port/protocol is wrong (Studio serves HTTPS on 9447 —
+     see the next entry).
+  3. A long-running gateway request exceeds the controller timeout (the
+     nginx/alb presets set long gateway timeouts; an unrecognized class
+     gets no preset).
+- **Fix:** confirm the component is Ready and its Service has endpoints;
+  leave `ingress.networkPolicy.allowController=true` and narrow
+  `ingress.networkPolicy.controllerCIDR` to the controller/LB subnet in
+  production. If a cluster-wide policy already admits the controller,
+  set `allowController=false` deliberately. For an unrecognized ingress
+  class, add the needed timeout/body-size annotations under
+  `ingress.annotations` / `ingress.services.<component>.annotations`.
+
+### Studio returns 502 through the Ingress — HTTPS backend
+
+- **Symptom:** the Studio Ingress 502s while the Studio pod is healthy;
+  the controller log shows it tried plain HTTP to port 9447.
+- **Cause:** the Studio serves **HTTPS on 9447**, and the chart does not
+  hardcode a controller. With nginx/ALB the preset sets
+  `backend-protocol: HTTPS`; with **istio** you must add a DestinationRule
+  (`trafficPolicy` `tls` mode `SIMPLE`) for the Studio Service; with an
+  unidentifiable cluster-default class, set the backend-protocol
+  annotation yourself.
+- **Fix:** use `ingress.className: nginx` or `alb` (presets applied), or
+  add the annotation under `ingress.services.studio.annotations`
+  (e.g. `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`). Do not
+  switch Studio to plain HTTP — the process refuses to serve without TLS
+  in-cluster.
+
 ### `helm upgrade` fails with a `.spec.type` field-manager conflict
 
-- **Symptom:** upgrading Core or Console fails: field `.spec.type` is
-  owned by another manager (your earlier `kubectl patch service …`); even
+- **Symptom:** upgrading a component fails: field `.spec.type` is owned by
+  another manager (your earlier `kubectl patch service …`); even
   `--take-ownership` does not clear it.
 - **Cause:** `kubectl patch svc … -p '{"spec":{"type":"NodePort"}}'`
   claims the field under its own field manager; Helm then cannot apply its
-  version.
+  version. Ingress is on by default now, so NodePort patching should be
+  unnecessary — but a manual patch from an earlier posture still poisons
+  the object.
 - **Fix:** delete the conflicted Service and re-run the upgrade — Helm
   recreates it with clean field ownership (`kubectl -n <ns> delete svc
   <name> --wait=false`; confirm it is gone before re-running — a pinned
   NodePort can take a few seconds to release, and a too-fast upgrade
   fails with `provided port is already allocated`, so wait and retry).
-  Patching the field back first does **not**
-  clear the co-ownership (Helm refuses a co-owned field even when the
-  values match), and neither does `--take-ownership`. Then expose
-  through chart values — `service.type`/`service.nodePort` exist on the
-  Core, Console (≥ 1.0.5), and Studio (≥ 1.0.1) charts — or front the
-  release with a **dedicated, Helm-unmanaged** Service (a separate
-  manifest/field-manager). Never `kubectl patch` a chart-owned Service.
-  If a failed `helm upgrade` left byproducts in the `default` namespace
-  (a Helm 4 retry has been observed creating the release's Service,
-  Deployment, and NetworkPolicy there), delete exactly those —
+  Patching the field back first does **not** clear the co-ownership (Helm
+  refuses a co-owned field even when the values match), and neither does
+  `--take-ownership`. Expose through the Ingress, or through chart values
+  — `service.type`/`service.nodePort` exist on the Core, Console
+  (≥ 1.0.5), and Studio (≥ 1.0.1) charts — or front the release with a
+  **dedicated, Helm-unmanaged** Service (a separate manifest/field
+  manager). Never `kubectl patch` a chart-owned Service. If a failed
+  `helm upgrade` left byproducts in the `default` namespace (a Helm 4
+  retry has been observed creating the release's Service, Deployment, and
+  NetworkPolicy there), delete exactly those —
   `kubectl -n default get deploy,svc,netpol -o name | grep <release-name>`
   — and nothing else in `default`.
 
 ### Console renders blank/broken over plain HTTP
 
 - **Symptom:** the Console SPA fails to load assets when served over
-  plain HTTP (NodePort, non-TLS ingress); browser console shows requests
-  upgraded to `https://` and failing.
+  plain HTTP (non-TLS ingress); browser console shows requests upgraded
+  to `https://` and failing.
 - **Cause:** the Console sends `upgrade-insecure-requests` in its CSP by
-  default — correct for TLS, fatal for plain HTTP.
-- **Fix:** console chart ≥ 1.0.5: `--set csp.upgradeInsecureRequests=false`
-  for plain-HTTP exposure (leave the default `true` behind TLS). For TLS
-  exposure set `ingress.tls` and keep the default.
-
-### Studio NodePort dead from outside the cluster
-
-- **Symptom:** `service.type=NodePort` (or a NodePort pinned on the
-  Studio Service) is unreachable from outside the node; inside works.
-- **Cause:** the Studio NetworkPolicy admits the API port (9447) only from
-  the release namespace (plus `allowedPeerNamespaces`) — external sources
-  are not admitted, and the chart has no ingress-CIDR knob for the API
-  port.
-- **Fix:** apply a small additive NetworkPolicy admitting your ingress
-  source to the Studio pods on 9447 (label-select the Studio pods), or
-  route through an ingress controller whose namespace you list in
-  `networkPolicy.allowedPeerNamespaces`.
+  default — correct for TLS, fatal for plain HTTP. The umbrella overrides
+  `csp.upgradeInsecureRequests: false` for its plain-HTTP Ingress default;
+  a per-component install keeps the chart default `true`.
+- **Fix:** for plain-HTTP exposure set `csp.upgradeInsecureRequests=false`
+  (umbrella default). For TLS exposure set `ingress.tls` and restore
+  `true`. Also set `cookieSecure: "1"` once TLS is on — the umbrella
+  defaults it to `"0"` to match the plain-HTTP posture.
 
 ### Operator leader election / Fleet watches stall on DNAT CNIs
 
@@ -578,7 +903,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   cert**, not the agent's own CA.
 - **Fix:** point `hub.endpoint` at `core-host:9443` through TLS
   passthrough and distribute the Core-serving-CA bundle as
-  `weftplane-platform-ca` (key `ca.crt`) in the agent's namespace.
+  `weftplane-platform-ca` (key `ca.crt`) in the agent's namespace. The
+  umbrella's `weftplane-platform-ca` Secret holds that `ca.crt`.
 
 ## 5. Agent and workload clusters
 
@@ -619,12 +945,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   bootstrap token fails.
 - **Cause:** the bootstrap token is **single-use** and burned at first
   registration; the issued credential lives only on the PVC.
-- **Fix:** mint a fresh token (`POST /v1/clusters` with a new name, or
-  delete the old cluster's rows from Core's datastore — there is no
-  delete API, Installation §8 — and re-register the same name), restage
-  `weftplane-bootstrap`, and reinstall. Give the credential PVC a
-  StorageClass with a dynamic provisioner so this cannot recur on
-  reschedule.
+- **Fix:** register a **new** cluster name (`POST /v1/clusters` — there is
+  no re-issue or delete API; see [Administration](administration.md)), then
+  restage `weftplane-bootstrap` with the new token and reinstall. To reuse the
+  old name, first remove the old cluster's rows from Core's datastore. Give
+  the credential PVC a StorageClass with a dynamic provisioner so this cannot
+  recur on reschedule.
 
 ### `refreshed CA failed … falling back to pinned bundle` (Agent WARN)
 
@@ -650,9 +976,27 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the Registry serves but the catalog misbehaves.
 - **Cause:** the schema migrations were never applied — the Registry does
-  not self-apply them.
-- **Fix:** apply `migrations/001_registry_schema.sql` and
-  `002_idempotency.sql` from the weftplane-registry repo before first use.
+  not self-apply them. The umbrella's DB-bootstrap hook applies
+  `001_registry_schema.sql` and `002_idempotency.sql` as `wp_registry`, so
+  this affects installs with `bootstrap.databaseBootstrap.enabled=false`.
+- **Fix:** with the umbrella, keep the DB-bootstrap hook enabled (default)
+  and check its log. On a hooks-disabled install, apply
+  `migrations/001_registry_schema.sql` and `002_idempotency.sql` from the
+  weftplane-registry repo as `wp_registry` before first use.
+
+### External managed Postgres: TLS DSN mismatch
+
+- **Symptom:** components fail to connect to a managed Postgres with
+  `no pg_hba.conf entry … no encryption` or an SSL-required error, even
+  though the admin bootstrap succeeded.
+- **Cause:** the DB-bootstrap hook writes per-component DSNs with
+  `sslmode=disable`. A managed instance that requires TLS rejects them.
+- **Fix:** pre-create the DSN Secrets **before** install with TLS-bearing
+  DSNs (`sslmode=require`, or `verify-full` plus a mounted CA). The hook
+  creates only absent Secrets and reuses the passwords it finds. Also
+  point `gateway.postgres.host` at the managed host — otherwise the
+  Gateway tries the non-existent embedded `weftplane-postgres`. See
+  [the datastore appendix](appendix-datastore.md).
 
 ### OCI backend auth fails with 401 despite correct-looking credentials
 
@@ -669,10 +1013,10 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the cluster list route does not exist.
 - **Cause:** Core < 1.0.3 had no list route.
-- **Fix:** upgrade Core to 1.0.3+ — the route returns
-  `[{"id","name","status","lastSeen"}]`. On older cores, verify the agent
-  via the `iam.clusters` row (`status=connected`, fresh `last_seen_at`)
-  and clean Fleet relay logs.
+- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.5) — the route
+  returns `[{"id","name","status","lastSeen"}]`. On older cores, verify
+  the agent via the `iam.clusters` row (`status=connected`, fresh
+  `last_seen_at`) and clean Fleet relay logs.
 
 ### Draft publish 400s with an empty body
 
@@ -690,6 +1034,31 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** none — the rejection is non-gating; the records are simply not
   metered.
 
+### Lens pod fails at startup after enabling OTLP/query keys
+
+- **Symptom:** the Lens pod is stuck in `ContainerCreating` (or
+  `CreateContainerConfigError`) after you set `lens.otlpBindings`,
+  `lens.queryTokens`, or `lens.cursorKey`; the event names a missing key
+  (`otlp-bindings`, `query-tokens`, `cursor-key`) in
+  `lens-ingest-token`.
+- **Cause:** the umbrella sets `lens.ingestToken.create=false` because the
+  secret-bootstrap hook owns the `token` key. With `create=false`, the
+  Lens chart renders **no** Secret keys for the optional JSON/token
+  values, yet its Deployment mounts them when they are set.
+- **Fix:** add the keys to the existing Secret, then restart Lens:
+
+  ```sh
+  kubectl -n weftplane-system patch secret lens-ingest-token --type merge \
+    -p '{"stringData":{"otlp-bindings":"<valid JSON>","query-tokens":"<valid JSON>","cursor-key":"<>=32 chars>"}}'
+  kubectl -n weftplane-system rollout restart deploy/weftplane-lens
+  ```
+
+  Use a values file with JSON strings for the Helm values, and use the
+  same JSON in the patch — `--set`/`--set-json` mangle JSON-valued keys
+  (see [Configuration §3](configuration.md#3-lens-telemetry)). Enable the
+  query API only when both `queryTokens` and `cursorKey` are set; OTLP
+  ingest only when `otlpBindings` is set.
+
 ### `budget-exhausted` on a run that had budget
 
 - **Symptom:** a failed run's `failure_modifier` says `budget-exhausted`
@@ -703,19 +1072,37 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the Studio pod exits at boot.
 - **Cause:** the process requires TLS material (`tls.existingSecret`) — a
-  plaintext posture is refused in-cluster (fail fast).
-- **Fix:** stage the TLS Secret (keys `tls.crt`, `tls.key`) and set
-  `tls.existingSecret`. Also required in-cluster: `core.url` (the process
-  fails fast without it) and `database.existingSecret` for durable state.
+  plaintext posture is refused in-cluster (fail fast). The umbrella hook
+  creates `studio-tls` only when Studio is enabled at install/upgrade
+  time.
+- **Fix:** enable Studio with `--set studio.enabled=true` after the
+  first-run admin exists, so the pre-upgrade hook creates `studio-tls` and
+  the post-upgrade DB hook creates `studio-db`. If you run with hooks
+  disabled, stage the TLS Secret (keys `tls.crt`, `tls.key`) and set
+  `tls.existingSecret`. `core.url` is also required in-cluster (the
+  process fails fast without it).
+
+### Studio pod stuck `CreateContainerConfigError` on `studio-sp`
+
+- **Symptom:** the Studio pod never starts; `kubectl describe` names
+  `secret "studio-sp" not found`.
+- **Cause:** the Studio service-principal credential is not generated by
+  the hooks — it must be created after the first-run admin exists, because
+  it is a Core-issued API token for a service account bound in the
+  workspace.
+- **Fix:** create `studio-sp` with key `credential` after first-run
+  onboarding, then enable Studio (or roll it). See
+  [Administration](administration.md) for the exact ordering.
 
 ### Core exits at boot
 
 - **Symptom:** the Core pod crash-loops at startup.
 - **Cause:** one of the in-cluster fail-fasts: `config.registryURL` unset;
   the internal listener configured plaintext (no `tls.existingSecret`);
-  `config.fleetURL` set to a plaintext URL.
+  `config.fleetURL` set to a plaintext URL; or a DSN Secret is missing.
 - **Fix:** set `config.registryURL` (required in-cluster), stage the TLS
-  secret, and use `https://` for Fleet.
+  secret, and use `https://` for Fleet. The umbrella defaults all three;
+  check overrides and the DB-bootstrap Job for the DSN.
 
 ### Runs fail because provider keys are missing
 
@@ -731,13 +1118,17 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the Lens pod exits immediately.
 - **Cause:** `cursorKey` fails re-validation — it must be ≥ 32 characters.
-- **Fix:** set a ≥ 32-char random `cursorKey`.
+  This applies only when you enable the query API; the umbrella leaves
+  `queryTokens`/`cursorKey` empty, so the query API is closed by default.
+- **Fix:** set a ≥ 32-char random `cursorKey` alongside `queryTokens` (and
+  add the keys to `lens-ingest-token`, previous entry).
 
 ## 7. Benign log noise (expected messages)
 
 | Message | Where | Meaning |
 |---|---|---|
 | `state persistence load failed; continuing empty` | Fleet, first boot on a fresh DB | Fresh-database first boot; Fleet continues normally. Persists once, never again. |
+| `fleet signing disabled; signing key unloadable` | Fleet | The hook-created `weftplane-fleet-signing-key` is missing or not a loadable EC P-256 key; Fleet runs without signing. Recreate the Secret and roll Fleet if signing is required. |
 | controller-runtime `log.SetLogger` was called after 30s warning | Core | Cosmetic upstream noise; no functional impact. |
 | `refreshed CA failed … falling back to pinned bundle` | Agent | Designed fallback (see §5). |
 | `OTLP disabled: no ingest bindings configured` | Lens | No `otlpBindings` set — OTLP is fail-closed until configured ([Configuration §3](configuration.md#3-lens-telemetry)). Usage ingest is unaffected. |

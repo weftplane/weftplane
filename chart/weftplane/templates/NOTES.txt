@@ -1,5 +1,62 @@
-Weftplane umbrella chart 1.0.1 — skeleton.
+Weftplane is being installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
 
-This chart installs no resources: it has no dependencies and no templates.
-Per-component charts are the supported install path — see the installation
-guide at https://weftplane.github.io/weftplane/installation/.
+One-command install (for reference):
+  helm install {{ .Release.Name }} oci://ghcr.io/weftplane/weftplane \
+    -n {{ .Release.Namespace }} --create-namespace
+  (the documented default namespace is weftplane-system)
+  Do not add --wait to a first install: the workloads mount DSN Secrets that
+  the post-install db-bootstrap hook creates, so --wait would time out first.
+{{- if .Values.ingress.enabled }}
+
+Exposed hosts (Ingress class: {{ .Values.ingress.className | default "cluster default" }}; domain: {{ .Values.ingress.domain }}):
+{{- if .Values.console.enabled }}
+  Console:  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.console | default (printf "console.%s" .Values.ingress.domain) }}
+{{- end }}
+{{- if .Values.core.enabled }}
+  Core:     http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.core | default (printf "core.%s" .Values.ingress.domain) }}
+{{- end }}
+{{- if and .Values.registry.enabled (dig "services" "registry" "enabled" false .Values.ingress) }}
+  Registry: http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.registry | default (printf "registry.%s" .Values.ingress.domain) }} (unauthenticated API)
+{{- end }}
+{{- if .Values.gateway.enabled }}
+  Gateway:  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.gateway | default (printf "gateway.%s" .Values.ingress.domain) }}
+{{- end }}
+{{- if .Values.studio.enabled }}
+  Studio:   http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.studio | default (printf "studio.%s" .Values.ingress.domain) }}
+{{- end }}
+{{- if not .Values.ingress.tls.enabled }}
+
+WARNING: ingress.tls.enabled=false, so every exposed host above is served over
+plaintext HTTP. This is a development posture. Before exposing the platform
+beyond localhost, set ingress.tls.enabled=true with a TLS secret (or
+cert-manager) and set console.cookieSecure=1.
+{{- end }}
+{{- else }}
+
+Ingress is disabled. Reach components through the per-component Services in the
+release namespace (console: weftplane-console:80, core: weftplane-core:8081,
+registry: weftplane-registry:8080, gateway: weftplane-gateway:8443), or port-forward:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/weftplane-console 8080:80
+{{- end }}
+
+Bootstrap token (minted once by Core on first start):
+  kubectl -n {{ .Release.Namespace }} get secret weftplane-core-bootstrap -o jsonpath='{.data.token}' | base64 -d
+
+First run:
+  1. Open the Console URL above.
+  2. Pick up the bootstrap token: POST /auth/session/pickup with {"kind":"bootstrap","token":"<token>"}
+     (the console login form accepts the token directly).
+  3. Map identities to platform roles — see the identity-mapping documentation.
+
+Studio:
+{{- if .Values.studio.enabled }}
+  Studio is enabled and exposed at the studio host above. Its credential
+  provisioning (service principal) requires the first-run admin created in step 2.
+{{- else }}
+  Studio is disabled by default. After the first-run admin is set up, enable it with:
+    helm upgrade {{ .Release.Name }} oci://ghcr.io/weftplane/weftplane --version {{ .Chart.Version }} \
+      -n {{ .Release.Namespace }} --reuse-values --set studio.enabled=true
+{{- end }}
+
+Embedded datastore: postgresql.enabled={{ .Values.postgresql.enabled }}, ociRegistry.enabled={{ .Values.ociRegistry.enabled }}.
+Secrets are created by pre-install hooks only when absent; helm upgrade never overwrites them.

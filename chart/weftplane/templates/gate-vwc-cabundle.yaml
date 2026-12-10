@@ -1,0 +1,258 @@
+{{- /*
+  Gate ValidatingWebhookConfiguration caBundle reconciler.
+
+  Runs post-install (the VWC is created by the release, after which the
+  render-time lookup was empty), pre-upgrade (syncs the stored caBundle to
+  the Secret before Helm's server-side apply, so a CA rotation does not
+  conflict on the caBundle field), post-upgrade (no-op safety), and
+  post-rollback (a rolled-back manifest may carry a stale caBundle).
+
+  The gate subchart renders the VWC with a render-time `lookup` of the TLS
+  secret's ca.crt. On a fresh `helm install` Helm renders every manifest
+  BEFORE the pre-install secret-bootstrap hook creates that secret, so the
+  lookup finds nothing and caBundle renders as "". With failurePolicy: Fail
+  kube-apiserver then rejects the TLS handshake and denies every matched
+  agentrelease/agentdefinition/mcpartifact write until a later upgrade
+  re-renders.
+
+  This hook patches caBundle from the Secret at runtime, after the release
+  (and its pre-install hooks) exist. It is a no-op when the VWC is absent
+  (gate webhook disabled) and exits 0 when caBundle is already current.
+*/}}
+{{- $bootstrap := .Values.bootstrap | default dict }}
+{{- $gate := .Values.gate | default dict }}
+{{- $gateEnabled := dig "enabled" true $gate }}
+{{- $webhookEnabled := dig "webhook" "enabled" true $gate }}
+{{- $secretName := dig "tls" "secretName" "gate-serving-tls" $gate }}
+{{- $kubectlImage := default "alpine/k8s:1.31.4" (dig "secretBootstrap" "kubectlImage" "" $bootstrap) }}
+{{- /* Deliberately not gated on bootstrap.enabled: when secrets are
+       materialized outside the chart (cert-manager, ExternalSecret) the
+       render-time lookup is still empty and caBundle needs reconciling. */}}
+{{- if and $gateEnabled $webhookEnabled $secretName }}
+{{- $vwcName := "weftplane-gate-policy.weftplane.io" }}
+{{- $name := printf "%s-gate-vwc-cabundle" .Release.Name }}
+{{- $scriptsName := printf "%s-gate-vwc-cabundle-scripts" .Release.Name }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "20"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "20"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]
+    resourceNames:
+      - {{ $secretName | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "20"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "20"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+rules:
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations"]
+    verbs: ["get", "patch"]
+    resourceNames:
+      - {{ $vwcName | quote }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "20"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $scriptsName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "15"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+data:
+  patch-cabundle.sh: |
+    #!/bin/sh
+    set -eu
+
+    : "${RELEASE_NAMESPACE:?RELEASE_NAMESPACE is required}"
+    : "${VWC_NAME:?VWC_NAME is required}"
+    : "${SECRET_NAME:?SECRET_NAME is required}"
+
+    # --ignore-not-found keeps a missing VWC distinguishable from an RBAC or
+    # apiserver error: absence exits 0 with empty output, an error exits
+    # non-zero. Treating every failed get as "absent" would leave caBundle
+    # empty while the release reports success.
+    if ! OUT=$(kubectl get validatingwebhookconfiguration "$VWC_NAME" --ignore-not-found -o name 2>&1); then
+      echo "ERROR: cannot read validatingwebhookconfiguration/$VWC_NAME: $OUT" >&2
+      exit 1
+    fi
+    if [ -z "$OUT" ]; then
+      echo "VWC absent; nothing to patch"
+      exit 0
+    fi
+
+    CA=$(kubectl -n "$RELEASE_NAMESPACE" get secret "$SECRET_NAME" -o jsonpath='{.data.ca\.crt}')
+    if [ -z "$CA" ]; then
+      echo "ERROR: secret/$SECRET_NAME has no ca.crt key" >&2
+      exit 1
+    fi
+
+    # Patch every webhook defensively (the gate chart renders one today).
+    COUNT=$(kubectl get validatingwebhookconfiguration "$VWC_NAME" \
+      -o jsonpath='{range .webhooks[*]}{.name}{"\n"}{end}' | sed '/^$/d' | wc -l)
+    I=0
+    while [ "$I" -lt "$COUNT" ]; do
+      CUR=$(kubectl get validatingwebhookconfiguration "$VWC_NAME" \
+        -o jsonpath="{.webhooks[$I].clientConfig.caBundle}")
+      if [ "$CUR" = "$CA" ]; then
+        echo "webhooks[$I] caBundle already current"
+      elif kubectl patch validatingwebhookconfiguration "$VWC_NAME" --type=json \
+        -p="[{\"op\":\"replace\",\"path\":\"/webhooks/$I/clientConfig/caBundle\",\"value\":\"$CA\"}]"; then
+        echo "webhooks[$I] caBundle patched from secret/$SECRET_NAME"
+      else
+        # caBundle is omitempty in the API: a rendered "" may be absent from
+        # the stored object, where replace fails. add sets-or-creates it.
+        kubectl patch validatingwebhookconfiguration "$VWC_NAME" --type=json \
+          -p="[{\"op\":\"add\",\"path\":\"/webhooks/$I/clientConfig/caBundle\",\"value\":\"$CA\"}]"
+        echo "webhooks[$I] caBundle added from secret/$SECRET_NAME"
+      fi
+      I=$((I + 1))
+    done
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: gate-vwc-cabundle
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade,post-upgrade,post-rollback
+    helm.sh/hook-weight: "20"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: weftplane
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/managed-by: {{ .Release.Service }}
+        app.kubernetes.io/part-of: weftplane
+        app.kubernetes.io/component: gate-vwc-cabundle
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      containers:
+        - name: patch-cabundle
+          image: {{ $kubectlImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - /scripts/patch-cabundle.sh
+          env:
+            - name: RELEASE_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+            - name: VWC_NAME
+              value: {{ $vwcName | quote }}
+            - name: SECRET_NAME
+              value: {{ $secretName | quote }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $scriptsName }}
+            defaultMode: 0444
+{{- end }}

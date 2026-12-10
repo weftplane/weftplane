@@ -33,7 +33,7 @@ Short clips from a live deployment — a real install, a real agent cluster, the
   <video controls width="48%" src="clips/agents-observability.mp4?v=20261208"></video>
 </p>
 
-1. **Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green.
+1. **Installation** — charts pulled from GHCR and ten releases deployed (recorded on the pre-umbrella per-component install; the one-command umbrella chart now deploys the whole stack as a single release, exposed through Ingress with no NodePorts).
 2. **Agent setup** — register a workload cluster, stage its bootstrap token, watch the control stream connect.
 3. **Console access** — bootstrap-token pickup login and the Overview dashboard.
 4. **Agents & observability** — deployments, policy packs, Lens traces, and the hash-chained audit.
@@ -41,7 +41,7 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 ## Where to start
 
 - **[Quickstart](quickstart.md)** — the happy path from zero to a working platform, copy-pasteable.
-- **[Installation](installation.md)** — prerequisites, datastore provisioning, secrets, and the chart-by-chart install path with verification at every step.
+- **[Installation](installation.md)** — prerequisites, the one-command umbrella install (embedded datastores, hook-generated secrets, Ingress exposure), and per-component overrides with verification at every step.
 - **[Configuration](configuration.md)** — workspaces and roles, agent runtimes, telemetry bindings, and policy.
 - **[Administration](administration.md)** — the deep reference: secrets matrix, TLS/PKI, day-2 operations, token rotation, upgrades, and backups.
 - **[Troubleshooting](troubleshooting.md)** — every known failure mode as symptom → cause → fix.
@@ -50,4 +50,4 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 
 ## Status
 
-Components version independently; the current per-chart release set is tabled in [Installation §1.1](installation.md#11-component-versions-current-release-set). The per-component Helm charts are the supported install path; the [umbrella chart](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) is a skeleton by design and installs no resources. See the [CHANGELOG](https://github.com/weftplane/weftplane/blob/main/CHANGELOG.md) and the [platform design record](design/design-platform.md) for the normative cross-component decisions.
+Components version independently; the current per-chart release set is tabled in [Installation §1.1](installation.md#11-component-versions-current-release-set). The supported install path is the [umbrella chart](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) (chart 1.1.0): one `helm install` deploys every component, an embedded PostgreSQL datastore, an embedded OCI registry, and Ingress exposure, with the component charts available individually for advanced overrides. See the [CHANGELOG](https://github.com/weftplane/weftplane/blob/main/CHANGELOG.md) and the [platform design record](design/design-platform.md) for the normative cross-component decisions.
