@@ -331,13 +331,33 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     weftplane-gate-policy.weftplane.io -o yaml` — present, with
     `failurePolicy: Fail` and a non-empty `clientConfig.caBundle`
     (`kubectl get … -o jsonpath='{.webhooks[0].clientConfig.caBundle}' |
-    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.3.
-  - **Core enforcement-presence probe:** while the probe fails, Core's
-    own AgentRelease-creating API refuses with 503
-    `policy-enforcement-absent` (unless the Operator chart sets
-    `policy.enforced=false`). On a fresh install check
-    `core_policy_admission_present` (ops metric) and the VWC presence
-    above.
+    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.4 (1.0.3
+    first ships the VWC; 1.0.4 adds `sideEffects: NoneOnDryRun`).
+  - **Core enforcement-presence probe:** it **always** lists the
+    ValidatingWebhookConfigurations and requires one with
+    `failurePolicy: Fail` covering `agentreleases` CREATE/UPDATE; only
+    the reachability leg varies. With `CORE_GATE_URL` set (the documented
+    install) the probe does an HTTPS `GET <gate>:9443/healthz`, verified
+    against `CORE_GATE_CA` when set (Core >= 1.0.5 accepts a PEM body or
+    a mounted path; 1.0.4 a PEM body only). With `CORE_GATE_CA` empty or
+    unparsable the probe keeps the system-root client, so verification
+    fails (fail-closed, never skipped). Core <= 1.0.3 verifies the
+    platform-CA-signed cert against system roots and reports absent —
+    diagnostic evidence: `curl` fails TLS verification (rc=60) while
+    `curl -k` → 200; `-k` is **diagnostic only**, never a fix. With
+    `CORE_GATE_URL` empty the reachability leg is a TCP dial to the VWC's
+    Service endpoint. While it fails, Core's own AgentRelease-creating
+    API refuses with 503 `policy-enforcement-absent` (unless the **Core**
+    chart sets `config.policyEnforced: "false"` — `POLICY_ENFORCED`; set
+    it as a **string** — values file `policyEnforced: "false"` or
+    `--set-string config.policyEnforced=false`; a bare
+    `--set config.policyEnforced=false` renders no env var and silently
+    no-ops — the Operator's `policy.source: none` does not change Core's
+    refusal);
+    `core_policy_admission_present` is 1 only while the probe passes
+    (checked at startup and every 5 minutes — restart the Core pod or
+    wait after an upgrade). On a fresh install check the metric and the
+    VWC presence above.
   - **Binding:** `kubectl get clusterrolebinding | grep condition-writer`
     — absent means Gate was installed without
     `conditionWriter.clusterScoped=true` (§6.2); `helm upgrade` the
@@ -372,20 +392,100 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   "policy.weftplane.io" denied the request: policy-pending: denied by
   baseline: …`.
 - **Cause:** this is fail-closed by design. The message names the
-  failing baseline rule(s). Artifact-bearing releases whose digest has
-  no Registry publish record are expected to be denied on v1.0.x (the
-  publish limitation, [Installation §10](installation.md#10-smoke-checks)).
-  A fresh install with `registry.url` unset denies everything. A Gate
-  outage with `failurePolicy: Fail` denies matched writes.
-- **Fix:** read the rule name in the message. For a missing publish
+  failing baseline rule(s) — commonly `gate.baseline.identity-mapped`
+  (unmapped Kubernetes principal; see the entry below) or
+  `gate.baseline.default-deny` (no matching policy; see the entry
+  below). Artifact-bearing releases whose digest has no Registry publish
+  record are expected to be denied on v1.0.x (the publish limitation,
+  [Installation §10](installation.md#10-smoke-checks)). A fresh install
+  with `registry.url` unset denies every artifact-bearing write
+  (pinless-inline definitions are exempt from the digest/publish baseline
+  but still need an allow pack). A Gate outage with `failurePolicy: Fail`
+  denies matched writes.
+- **Fix:** read the rule name in the message. For `identity-mapped` or
+  `default-deny`, see the dedicated entries below; for a missing publish
   record, use a pinless-inline definition until publish orchestration
   ships; for an unset `registry.url`, point it at the Registry. If Gate
   is down, restore it. If you wire admission out-of-band deliberately,
   install the gate chart with `webhook.enabled=false`. While Core's
   enforcement-presence probe fails, Core's own AgentRelease-creating API
-  refuses with 503 `policy-enforcement-absent` (unless the Operator chart
-  sets `policy.enforced=false`) — check `core_policy_admission_present`
-  and the VWC presence.
+  refuses with 503 `policy-enforcement-absent` (unless the **Core** chart
+  sets `config.policyEnforced: "false"` — a string; a bare
+  `--set config.policyEnforced=false` silently no-ops — the Operator's
+  `policy.source: none` does not change it) — check
+  `core_policy_admission_present` and the VWC presence.
+
+### Admission denied `gate.baseline.identity-mapped`
+
+- **Symptom:** every write from kubectl or CI is rejected:
+  `admission webhook "policy.weftplane.io" denied the request: denied by
+  baseline: gate.baseline.identity-mapped (admission identity
+  "system:admin" not resolved via the Core mapping)`.
+- **Cause:** Gate resolves the admission identity through Core
+  (`ResolveIdentity` → `iam.k8s_identity_mappings`), and this Kubernetes
+  principal has no mapping. v1.0.x Core has **no REST or CLI endpoint**
+  for mappings.
+- **Fix:** insert the mapping row directly in Postgres. `principal_id`
+  must be an active Core **user** (an `iam.users` row; the join ignores
+  service-account principals) — take the id from `GET /v1/whoami` →
+  `principal.id`. Any Kubernetes principal string (`system:admin`,
+  `system:serviceaccount:<ns>:<name>`) can be mapped to it:
+  ```sh
+  kubectl -n weftplane-infra exec statefulset/weftplane-postgres -- \
+    psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','system:admin','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
+  ```
+  The target above is the Appendix datastore; adjust it if yours differs.
+  `psql -U postgres` is a superuser connection — the owning app role
+  (`wp_core`) can also insert; this direct DB write bypasses Core's audit
+  trail. Do not map broad principals (`system:admin`) unless intended —
+  anyone who can assume the principal inherits that user's platform RBAC;
+  prefer a dedicated service account. Quote substituted values (or use
+  `psql -v` variables); the `on conflict … do update` **reassigns** an
+  existing mapping silently, so `select` first if unsure.
+  The admission wire contract carries no cluster name, so mapping the
+  same principal to distinct users across clusters is ambiguous and
+  fails closed — use distinct principal strings per cluster if needed.
+
+### Admission denied `gate.baseline.default-deny`
+
+- **Symptom:** a matched CREATE/UPDATE is rejected with
+  `denied by policy: gate.baseline.default-deny (no matching policy for
+  this action)` — including a pinless-inline `AgentDefinition`.
+- **Cause:** no policy pack is loaded, or no rule matches the request.
+  The documented install is baseline-only; pinless-inline definitions
+  are exempt from the digest/publish baseline only, not from
+  default-deny.
+- **Fix:** load an allow pack (ConfigMap + Deployment patch + restart;
+  [Configuration §4.1](configuration.md#41-policy-packs)). Gate logs
+  `policy packs loaded … packs=1`; packs load at startup. The
+  out-of-band mount is lost when a chart upgrade replaces the pod
+  template — re-apply it.
+
+### `core_policy_admission_present` is 0 / AgentRelease API returns 503 `policy-enforcement-absent`
+
+- **Symptom:** the ops metric `core_policy_admission_present` is 0, and
+  Core's own AgentRelease-creating API refuses with 503
+  `policy-enforcement-absent` (unless the **Core** chart sets
+  `config.policyEnforced: "false"` — a string; a bare
+  `--set config.policyEnforced=false` silently no-ops — the Operator's
+  `policy.source: none` does not change it).
+- **Cause:** Core's §7.9 probe fails. It **always** needs a
+  `failurePolicy: Fail` VWC covering `agentreleases` CREATE/UPDATE; the
+  reachability leg varies. With `CORE_GATE_URL` set (the documented
+  install) the probe does an HTTPS `GET <gate>:9443/healthz`, verified
+  against `CORE_GATE_CA` when set — Core >= 1.0.5 accepts a PEM body or a
+  mounted path, 1.0.4 a PEM body only; with `CORE_GATE_CA` empty or
+  unparsable the system-root client fails verification (fail-closed,
+  never skipped). Core <= 1.0.3 verifies the platform-CA-signed Gate
+  cert against system roots and reports absent (`curl` rc=60 while
+  `curl -k` → 200 is diagnostic evidence only). With `CORE_GATE_URL`
+  empty the reachability leg is a TCP dial to the Service endpoint.
+- **Fix:** upgrade Core to **1.0.5** (chart and image; 1.0.4 fixes the
+  PEM-body trust but not the mounted-path shape), ensure
+  `CORE_GATE_CA` is staged in `core-spoke-clients` (a Secret change
+  needs a Core pod restart), and check the VWC in both modes. The probe
+  runs at startup and every 5 minutes — restart the Core pod or wait
+  after the upgrade.
 
 ### Core logs it rejects Gate's serving cert (`policyEnforced=false`)
 

@@ -335,7 +335,7 @@ helm install registry oci://ghcr.io/weftplane/weftplane-registry \
 
 ```sh
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.3 -n weftplane \
+  --version 1.0.4 -n weftplane \
   --set fullnameOverride=weftplane-gate \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
@@ -365,15 +365,37 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   `/admission` on the admission port. `caBundle` is copied from `ca.crt`
   in the `tls.secretName` Secret — stage it **before** install. The owner
   annotation `weftplane.io/webhook-owner: gate` identifies the config as
-  Gate-owned (design-gate §5.1) but is **not** the probe key: Core's
-  §7.9 enforcement-presence probe lists all ValidatingWebhookConfigurations,
-  requires one with `failurePolicy: Fail` covering CREATE/UPDATE on
-  `agents.weftplane.io/v1alpha1` `agentreleases`, then TCP-dials its
-  Service endpoint; `core_policy_admission_present` is 1 only while that
-  passes. Upgrading from <= 1.0.2 adds the VWC; delete any out-of-band
-  VWC of that name first (Helm will not adopt resources it does not own).
-  `webhook.enabled=false` is an escape hatch only for admission wired
-  out-of-band.
+  Gate-owned (design-gate §5.1) but is **not** the probe key. Gate >= 1.0.4
+  declares `sideEffects: NoneOnDryRun` and writes nothing on server-side
+  dry runs. Core's §7.9 enforcement-presence probe **always** lists all
+  ValidatingWebhookConfigurations, requiring one with `failurePolicy:
+  Fail` covering CREATE/UPDATE on `agents.weftplane.io/v1alpha1`
+  `agentreleases`; only the reachability leg varies. With `CORE_GATE_URL`
+  set (the documented install) it issues an HTTPS `GET <gate>:9443/healthz`
+  verified against `CORE_GATE_CA` when set (the decide-channel PEM;
+  **Core >= 1.0.5** accepts a PEM body or a mounted-Secret path, 1.0.4 a
+  PEM body only; Core <= 1.0.3 verifies against system roots, fails, and
+  reports enforcement absent). With `CORE_GATE_CA` empty or unparsable
+  the probe keeps the system-root client — verification fails, which is
+  fail-closed, never an insecure skip. With `CORE_GATE_URL` empty the
+  reachability leg is a TCP dial to the VWC's Service endpoint.
+  `core_policy_admission_present` is 1 only while the
+  probe passes; it runs at startup and every 5 minutes (restart the Core
+  pod, or wait, after an upgrade). While it fails, Core's own
+  AgentRelease-creating API refuses with 503
+  `policy-enforcement-absent` unless the **Core** chart sets
+  `config.policyEnforced: "false"` (`POLICY_ENFORCED`) — the standalone
+  bypass; set it as a **string** (values file `policyEnforced: "false"`,
+  or `--set-string config.policyEnforced=false`) because a bare
+  `--set config.policyEnforced=false` is a boolean and renders no env
+  var (silent no-op). The Operator's `policy.source: none` does not
+  change Core's refusal. Upgrading from <= 1.0.2 adds the VWC; an
+  out-of-band VWC of that name must be adopted, not deleted — annotate
+  `meta.helm.sh/release-name`/`release-namespace` and label
+  `app.kubernetes.io/managed-by: Helm` so `helm upgrade` can adopt it
+  (deleting first opens a fail-open admission window; see
+  [Installation §6.2](installation.md#62-gate)). `webhook.enabled=false`
+  is an escape hatch only for admission wired out-of-band.
 - **Resource names.** The gate chart's fullname helper renders
   `<release>-<chart>` (release `gate` → `gate-weftplane-gate`), which
   would miss every cross-chart URL — hence
@@ -458,7 +480,7 @@ helm install operator oci://ghcr.io/weftplane/weftplane-operator \
 
 ```sh
 helm install core oci://ghcr.io/weftplane/weftplane-core \
-  --version 1.0.3 -n weftplane \
+  --version 1.0.5 -n weftplane \
   --set config.registryURL=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
   --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
@@ -470,7 +492,12 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
 - `config.registryURL` is **required in-cluster** — Core fails fast at
   startup without it.
 - `config.gateURL` must point at Gate's **admission** port 9443, not
-  its ops port 8081.
+  its ops port 8081. With it set, Core arms the §7.9
+  enforcement-presence probe (HTTPS `/healthz`, verified against
+  `CORE_GATE_CA` when set; Core >= 1.0.5 accepts a PEM body or a mounted
+  path, 1.0.4 a PEM body only; an empty/unparsable CA keeps system roots
+  and fails verification — fail-closed, never skipped). Core <= 1.0.3
+  fails TLS verification against the platform-CA cert and reports absent.
 - `config.fleetURL` unset disables the fleet relay; when set, it must
   be TLS (Core refuses a plaintext fleet URL in-cluster).
 - The TLS secret's client-CA key verifies platform callers; the
@@ -485,6 +512,10 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
   `[{id, name, status, lastSeen}]` from the cluster store, and staged /
   submitted bootstrap tokens are trimmed server-side (whitespace in a
   staged token no longer breaks the hash comparison — see §6.1).
+- Core 1.0.4 fixes the §7.9 probe's TLS trust: the `GET /healthz` against
+  `CORE_GATE_URL` now verifies Gate's chain with `CORE_GATE_CA` (the same
+  PEM the decide channel uses) instead of system roots, so a
+  platform-CA-signed cert no longer reads as enforcement absent.
 
 ### 4.7 Fleet
 
@@ -727,7 +758,7 @@ helm install studio oci://ghcr.io/weftplane/weftplane-studio \
   executor is enabled — the executor POSTs `/v1/sandboxes` as the same
   principal, and `author` supplies sandbox.read/sandbox.write (publisher
   alone is 403 policy-denied on sandbox calls; see
-  [Installation §4](installation.md#4-generating-key-material)).
+  [Installation §5](installation.md#5-secrets-to-stage-before-install)).
 - `service.type` / `service.nodePort` (new in 1.0.1) expose the API
   port — mind the NetworkPolicy: the API port admits only the release
   namespace plus `networkPolicy.allowedPeerNamespaces`, so pin your
@@ -811,10 +842,18 @@ The platform's internal conventions:
   stamped `PolicyCompliant=True` on it (default `none` — standalone
   Operator installs run without policy evaluation, an explicit
   trade-off the chart warns about).
-- Policy packs load from `policyPacksFile`. Signature-verification
-  rules also need the `roots` block (cosign keyring, Rekor log,
-  Fulcio roots, identity allowlist). A rule that cannot be evaluated
-  denies fail-closed — an unevaluable policy is never a pass.
+- Policy packs load from `policyPacksFile` (wired as `GATE_POLICIES_FILE`
+  only — the chart mounts no file; see
+  [Configuration §4.1](configuration.md#41-policy-packs) for the
+  ConfigMap/patch recipe). Absent a matching policy, every matched
+  CREATE/UPDATE that passes the baseline is denied by
+  `gate.baseline.default-deny` — including pinless-inline
+  `AgentDefinition`s, which are exempt from the digest/publish baseline
+  only (artifact-bearing writes with no Registry record are refused
+  earlier by the baseline's publish-committed rules). Signature-verification rules also need
+  the `roots` block (cosign keyring, Rekor log, Fulcio roots, identity
+  allowlist). A rule that cannot be evaluated denies fail-closed — an
+  unevaluable policy is never a pass.
 - Gate's condition writer (on by default, `conditionWriter.enabled`)
   stamps `PolicyCompliant` (and related conditions) on CR status after
   admission. **Set `conditionWriter.clusterScoped=true` for full-platform
@@ -917,6 +956,13 @@ commands**, so any remaining steps must be done via the Core REST API
 ([Configuration §1](configuration.md#1-workspaces-projects-and-roles)).
 Create real users and service accounts afterward — the bootstrap identity
 is not for daily use.
+
+Before agent CRs are admitted, map the Kubernetes principal to an active
+Core user ([Installation §9](installation.md#map-kubernetes-identities-required-before-agent-crs-are-admitted)):
+Gate resolves admission identities through `iam.k8s_identity_mappings`
+and denies unmapped writes with `gate.baseline.identity-mapped`. v1.0.x
+has no REST or CLI endpoint for mappings — the row is inserted in
+Postgres directly (`principal_id` must reference an `iam.users` row).
 
 GitOps alternative: stage your own token in a Secret and point the
 chart at it with `bootstrap.existingSecret` (wired as a secretKeyRef
@@ -1143,7 +1189,7 @@ behaviors below are implemented defaults, not bugs to work around.
 
 Artifact-bearing AgentReleases cannot reach `PolicyCompliant` on v1.0.x:
 `wftctl publish` targets Core publish orchestration that Core v1.0.x does
-not implement (verified through v1.0.3; 404), the Registry's push plan is host-less while the CLI
+not implement (verified through v1.0.4; 404), the Registry's push plan is host-less while the CLI
 requires a host-qualified ref, and no push credentials are issued — so no
 Registry publish record can be created. Gate's baseline
 `publish-committed` rule therefore denies such releases by design; use

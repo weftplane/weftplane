@@ -44,9 +44,9 @@ default image tag is its `appVersion`.
 | Chart (`oci://ghcr.io/weftplane/<chart>`) | Chart | Image (`ghcr.io/weftplane/<image>`) |
 |---|---|---|
 | `weftplane-registry` | 1.0.2 | `weftplane-registry:v1.0.2` |
-| `weftplane-gate` | 1.0.3 | `weftplane-gate:v1.0.3` |
+| `weftplane-gate` | 1.0.4 | `weftplane-gate:v1.0.4` |
 | `weftplane-operator` | 1.0.2 | `weftplane-operator:v1.0.2` |
-| `weftplane-core` | 1.0.3 | `weftplane-core:v1.0.3` |
+| `weftplane-core` | 1.0.5 | `weftplane-core:v1.0.5` |
 | `weftplane-fleet` | 1.0.2 | `weftplane-fleet:v1.0.2` |
 | `weftplane-agent` | 1.0.2 | `weftplane-agent:v1.0.2` |
 | `weftplane-gateway` | 1.0.1 | `weftplane-gateway:v1.0.1` |
@@ -588,7 +588,7 @@ kubectl -n weftplane logs deploy/weftplane-registry | tail -5   # no migration c
 
 ```sh
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.3 -n weftplane \
+  --version 1.0.4 -n weftplane \
   --set fullnameOverride=weftplane-gate \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
@@ -612,11 +612,12 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
 | `core.url` | `""` | Core's **policy-decision** port 9443 — not its ops 8081 |
 | `core.tls.existingSecret` / `core.tls.clientCASecret` | `""` | `sa/gate` client keypair; the CA verifying Core's serving cert |
 | `tls.secretName` / `tls.clientCAKey` | `""` / `""` | Serving cert/key + client-CA key in the same Secret — without the client-CA key, eval/audit/approvals refuse to serve |
-| `webhook.enabled` | `true` | Ships the §5.1 ValidatingWebhookConfiguration for `agents.weftplane.io` writes; requires `tls.secretName`; set `false` only when admission is wired out-of-band |
+| `webhook.enabled` | `true` | Ships the design-gate §5.1 ValidatingWebhookConfiguration for `agents.weftplane.io` writes; requires `tls.secretName`; set `false` only when admission is wired out-of-band |
 | `policyPacksFile` | `""` | JSON policy packs ([Configuration §4](configuration.md#4-gate-policy)) |
 | `policyClients` | `sa/gateway` | Byte-exact principals allowed to pull compiled policy |
 | `postgres.existingSecret` | `""` | A configured-but-unreachable Postgres fails startup |
 | `apiserverPodPorts` | `[6443]` | Post-DNAT apiserver pod port — keep the default on DNAT CNIs |
+| `networkPolicy.apiserverIngressCIDR` | `0.0.0.0/0` | **Pin it.** The NetworkPolicy on admission port 9443 admits the apiserver from this CIDR; the default admits every source, so anything that can reach the pod IP can post an admission review (including a forged `dryRun` one, which returns an untraced verdict). Set your control-plane/apiserver CIDR. `allowReleaseNamespace: true` additionally admits Gate's own release namespace so Core/Gateway/Console can call the mTLS surfaces; disable it when those peers live elsewhere and name them in `networkPolicy.allowedPeerNamespaces` |
 | `conditionWriter.enabled` | `true` | Stamps `PolicyCompliant` on CR status |
 | `conditionWriter.clusterScoped` | `false` | **Set `true` for full-platform installs.** The default renders the condition-writer ClusterRole with **no binding** (`namespaces=[]`), and no static per-namespace list can name the operator-materialized `wp-sbx-*` namespaces — releases then park `PolicyBlocked` forever. Cluster-scoped binds one ClusterRoleBinding; the role's verbs are minimal (get on the three kinds, writes on status subresources only) |
 | `roots.existingSecret` / `.keyringFile` | `""` | Cosign keyring mounted at `/etc/weftplane-gate/roots`; without it signature rules **deny unevaluated** (a smoke release under a pack with a signature rule never stamps) |
@@ -627,27 +628,64 @@ chart resource whenever `webhook.enabled` (default true) and
 `tls.secretName` are set — no hook, no `kubectl` step. It matches
 CREATE/UPDATE on `agentreleases`, `agentdefinitions`, and `mcpartifacts`
 in `agents.weftplane.io/v1alpha1`, scope `*`, and posts to `/admission` on
-the admission port (9443) with `failurePolicy: Fail`, `sideEffects: None`.
+the admission port (9443) with `failurePolicy: Fail`. Gate **>= 1.0.4**
+declares `sideEffects: NoneOnDryRun` and skips its writes (decision row,
+approval binding, condition stamp, runtime-document compile) on
+server-side dry runs; 1.0.3 declared `None` while still writing.
 Its `caBundle` is copied from key `ca.crt` in the `tls.secretName`
 Secret, so **stage that Secret before install** (§5). The owner
 annotation `weftplane.io/webhook-owner: gate` identifies the config as
-Gate-owned (design-gate §5.1) but is **not** what Core's probe keys on:
-Core's §7.9 enforcement-presence probe lists all
-ValidatingWebhookConfigurations, requires a webhook with
-`failurePolicy: Fail` that covers CREATE/UPDATE on
-`agents.weftplane.io/v1alpha1` `agentreleases`, then TCP-dials its
-Service endpoint — the ops metric `core_policy_admission_present` is 1
-only while that passes. A Gate outage denies matched writes — the
-documented fail-closed posture.
+Gate-owned (design-gate §5.1) but is **not** what Core's probe keys on.
+Core's §7.9 enforcement-presence probe **always** lists the
+ValidatingWebhookConfigurations and requires one with `failurePolicy:
+Fail` covering CREATE/UPDATE on `agents.weftplane.io/v1alpha1`
+`agentreleases`; only the reachability leg depends on configuration. With
+`CORE_GATE_URL` set (the documented install) it issues an HTTPS
+`GET <gate>:9443/healthz`, verified against `CORE_GATE_CA` when that is
+set (the same PEM the decide channel uses; **Core >= 1.0.5** also
+accepts a mounted-Secret path there, 1.0.4 accepts a PEM body only).
+With `CORE_GATE_CA` empty or unparsable the probe keeps the system-root
+client — verification then fails, which is fail-closed, never an
+insecure skip. Core <= 1.0.3 verifies the platform-CA-signed Gate cert
+with a default client and reports enforcement absent even on a correct
+install. With `CORE_GATE_URL` empty, the reachability leg is instead a
+TCP dial to the VWC's Service endpoint. The ops metric
+`core_policy_admission_present` is 1 only while the probe passes; the
+probe runs at startup and every 5 minutes (restart the Core pod, or
+wait, after an upgrade). While it fails, Core's own
+AgentRelease-creating API refuses with 503 `policy-enforcement-absent`
+unless the **Core** chart sets `config.policyEnforced: "false"`
+(`POLICY_ENFORCED`) — the documented standalone bypass. Set it as a
+**string** (values file `policyEnforced: "false"`, or
+`--set-string config.policyEnforced=false`): a bare
+`--set config.policyEnforced=false` parses as boolean false and the
+chart's `with` guard renders no env var — the bypass silently no-ops. The Operator
+chart's `policy.source: none` only skips the Operator's own render gate;
+it does **not** change Core's refusal. A Gate outage denies matched
+writes — the documented fail-closed posture.
 
 > **Upgrade note.** If a `weftplane-gate-policy.weftplane.io`
 > ValidatingWebhookConfiguration already exists from an out-of-band
-> wiring, **delete it before `helm upgrade`** — Helm refuses to adopt
-> resources it does not own.
+> wiring, Helm refuses to adopt a resource it does not own. Do not delete
+> it — deleting opens a fail-open window (matched writes are admitted
+> unevaluated until Helm re-creates the VWC, and a failed upgrade leaves
+> the gap). Adopt it, then upgrade:
+>
+> ```sh
+> kubectl annotate validatingwebhookconfiguration weftplane-gate-policy.weftplane.io \
+>   meta.helm.sh/release-name=gate meta.helm.sh/release-namespace=weftplane
+> kubectl label validatingwebhookconfiguration weftplane-gate-policy.weftplane.io \
+>   app.kubernetes.io/managed-by=Helm
+> ```
+>
+> (`gate`/`weftplane` are this manual's release name and namespace.)
+> If you instead delete-and-upgrade, do it atomically inside a
+> maintenance window and treat the gap as accepted.
 
 Charts **<= 1.0.2** render no VWC: writes are accepted by the operator's
 schema webhook but never evaluated, so every gated resource parks
-`PolicyBlocked`. Upgrade to 1.0.3.
+`PolicyBlocked`. Upgrade to 1.0.3 or later (1.0.4 is the current cut and
+also declares `sideEffects: NoneOnDryRun`).
 
 **Verify:**
 
@@ -714,7 +752,7 @@ helm list -n weftplane | grep operator            # status deployed (1.0.1 left 
 
 ```sh
 helm install core oci://ghcr.io/weftplane/weftplane-core \
-  --version 1.0.3 -n weftplane \
+  --version 1.0.5 -n weftplane \
   --set config.registryURL=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
   --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
@@ -738,9 +776,14 @@ helm install core oci://ghcr.io/weftplane/weftplane-core \
 
 The chart pins `fullnameOverride: weftplane-core` — cross-chart service
 references assume that name whatever release name you use. Core 1.0.3
-also adds `GET /v1/clusters` (returns
+added `GET /v1/clusters` (returns
 `[{id, name, status, lastSeen}]` — used to verify agent connections in
-§8) and trims whitespace on staged and submitted tokens.
+§8) and trims whitespace on staged and submitted tokens. Core 1.0.4
+fixes the §7.9 enforcement-presence probe: with `CORE_GATE_URL` set, the
+probe's `GET /healthz` now trusts `CORE_GATE_CA` instead of system roots,
+so a platform-CA-signed Gate cert no longer reads as enforcement absent.
+Core 1.0.5 completes it: `CORE_GATE_CA` is accepted as a PEM body (1.0.4)
+**or** a mounted-Secret file path (1.0.5), matching the decide channel.
 
 **Verify:**
 
@@ -1102,8 +1145,10 @@ the access token:
 
 ```sh
 TOKENS=$(curl -s -X POST https://<core-address>/v1/auth/bootstrap/session \
-  -H 'Content-Type: application/json' \
-  -d '{"token":"<wfp_boot_…>","client":"cli"}')
+  -H 'Content-Type: application/json' --data @- <<'EOF'
+{"token":"<wfp_boot_…>","client":"cli"}
+EOF
+)
 export WFTCTL_TOKEN=$(echo "$TOKENS" | jq -r .accessToken)   # 15 min; refresh with refreshToken
 ```
 
@@ -1118,6 +1163,60 @@ GitOps alternative: stage your own token (prefix `wfp_boot_`, `printf
 after changing the Secret's value. Then create real users and service
 accounts ([Configuration §1](configuration.md#1-workspaces-projects-and-roles)).
 
+### Map Kubernetes identities (required before agent CRs are admitted)
+
+Gate resolves each admission request's Kubernetes identity through Core
+(`ResolveIdentity` → `iam.k8s_identity_mappings`). An unmapped write is
+denied at admission:
+
+```text
+admission webhook "policy.weftplane.io" denied the request: denied by baseline: gate.baseline.identity-mapped (admission identity "system:admin" not resolved via the Core mapping)
+```
+
+v1.0.x Core has **no REST or CLI endpoint** for these mappings — an
+administrator inserts the row directly in Postgres. Schema `iam`, table
+`k8s_identity_mappings`, primary key `(cluster_name, k8s_principal)`,
+columns `principal_id uuid references iam.users(id)` and
+`created_by uuid not null`. The mapped `principal_id` **must be an
+active Core USER** (an `iam.users` row) — the join ignores
+service-account principals. Any Kubernetes principal string
+(`system:admin`, `system:serviceaccount:<ns>:<name>`) can be mapped to
+that user id; take the id from `GET /v1/whoami` → `principal.id`:
+
+```sh
+kubectl -n weftplane-infra exec statefulset/weftplane-postgres -- \
+  psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','system:admin','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
+```
+
+The target above is the Appendix datastore (StatefulSet
+`weftplane-postgres` in `weftplane-infra`); adjust namespace and workload
+to your datastore if it differs (e.g., a Deployment, or an external
+Postgres reached with `psql`). `cluster_name` is
+organizational — resolution is by principal — so keep the mappings for
+one principal consistent. The admission wire contract carries **no
+cluster name**, so mapping the same Kubernetes principal to distinct
+users on different clusters is ambiguous and fails closed; use distinct
+principal strings per cluster if you need that.
+
+Three cautions before running the insert:
+
+- **Privilege.** `psql -U postgres` is a superuser connection. The
+  owning application role (`wp_core`, created `IN ROLE wp_ddl`) can also
+  insert into `iam.*`; prefer it where you have its credential. Note that
+  this direct DB write **bypasses Core's audit trail** — record who
+  granted the mapping and why in your change log.
+- **Least privilege.** Do not map a broad principal (`system:admin`,
+  cluster-admin) to a Core user unless that is genuinely intended: anyone
+  who can assume the principal inherits that user's platform RBAC.
+  Prefer a dedicated service account (`system:serviceaccount:<ns>:<name>`)
+  per automation identity.
+- **Quoting and upsert.** The `<cluster-name>`/`<user-uuid>` placeholders
+  are interpolated into the SQL string; quote values that contain special
+  characters, or pass them as psql variables (`psql -v cluster=… -v
+  principal=…` with `:'cluster'` in the statement). `on conflict … do
+  update` **reassigns** an existing mapping silently — verify with a
+  `select` first if the principal may already be mapped.
+
 ## 10. Smoke checks
 
 ```sh
@@ -1130,19 +1229,32 @@ curl localhost:8081/healthz                   # after port-forward svc/weftplane
 curl -H "Authorization: Bearer $WFTCTL_TOKEN" https://<core-address>/v1/clusters
 ```
 
-Then prove the control loop end-to-end. On v1.0.x there is **no
-supported artifact-publish path** (see the limitation box below), so the
-end-to-end proof is a **pinless-inline** `AgentDefinition` — no
-`spec.release` and no artifact reference — which Gate exempts from the
-digest/publish baseline (the digestless exemption for pinless-inline
-definitions).
+Then prove the control loop end-to-end. Two prerequisites apply on a
+baseline-only install:
 
-**1. The success path: a pinless-inline definition.** The Operator's
+- **Identity mapping** (§9) — otherwise Gate denies every write with
+  `gate.baseline.identity-mapped`.
+- **An allow policy pack** — absent a pack (or a matching rule), every
+  matched CREATE/UPDATE that passes the baseline is denied by
+  `gate.baseline.default-deny`, including pinless-inline
+  `AgentDefinition`s (they are exempt from the digest/publish baseline
+  only; an artifact-bearing write with no Registry record is refused
+  earlier by the baseline's publish-committed / not-tombstoned /
+  deploy-visible rules). Load the demo allow pack from
+  [Configuration §4.1](configuration.md#41-policy-packs) — ConfigMap,
+  Deployment patch, restart — before applying.
+
+On v1.0.x there is **no supported artifact-publish path** (see the
+limitation box below), so the end-to-end proof is a **pinless-inline**
+`AgentDefinition` — no `spec.release` and no artifact reference.
+
+**1. The success path: a pinless-inline definition.** With the §9
+identity mapping in place and the demo allow pack loaded, the Operator's
 schema validating webhook admits the apply (schema/pin validation only);
-Gate's policy webhook (gate >= 1.0.3) then evaluates it. A pinless-inline
-definition is exempt from the digest/publish baseline, so Gate allows it,
-records the decision, and the condition writer stamps `PolicyCompliant`
-on the CR status **after** admission — wait a few seconds for the stamp.
+Gate's policy webhook (gate >= 1.0.3) then evaluates it. The pack allows
+`AgentDefinition` in `wp-demo`, so Gate records an allow and the
+condition writer stamps `PolicyCompliant` on the CR status **after**
+admission — wait a few seconds for the stamp.
 
 ```sh
 kubectl create namespace wp-demo
@@ -1177,6 +1289,10 @@ status:
       reason: PolicyAllowed
       # message, lastTransitionTime omitted
 ```
+
+Without the allow pack, the same apply is rejected at admission with
+`denied by policy: gate.baseline.default-deny (no matching policy for
+this action)` — never created, never stamped.
 
 `PolicyCompliant=True` with reason `PolicyAllowed` on a digestless,
 pinless inline definition proves the operator → Gate chain end-to-end:
@@ -1227,13 +1343,15 @@ kube-apiserver — the release is never created, so there is no object to
 park. The error is the policy webhook's denial:
 
 ```text
-Error from server: error when creating "smoke-release.yaml": admission webhook "policy.weftplane.io" denied the request: policy-pending: denied by baseline: gate.baseline.publish-committed (<detail>)
+Error from server: error when creating "smoke-release.yaml": admission webhook "policy.weftplane.io" denied the request: policy-pending: denied by baseline: gate.baseline.publish-committed (artifact digest unknown or stale in the Registry view (staleSeconds=0)); gate.baseline.not-tombstoned (tombstone state unknown: Registry view unavailable); gate.baseline.deploy-visible (visibility unknown: Registry view unavailable)
 ```
 
-Gate's baseline `publish-committed` rule denies because the digest has no
-Registry publish record. **This refusal is correct fail-closed behaviour,
-not a bug** — the artifact-bearing release is refused at the API
-boundary.
+Gate's baseline denies on three rules at once here: `publish-committed`
+(no Registry publish record for the digest), `not-tombstoned` (tombstone
+state unknown because the Registry view is unavailable), and
+`deploy-visible` (visibility unknown for the same reason). **This refusal
+is correct fail-closed behaviour, not a bug** — the artifact-bearing
+release is refused at the API boundary.
 
 On gate **< 1.0.3** (no policy webhook) the same apply is accepted by the
 operator's schema webhook (which checks schema and digest pinning, not the
@@ -1249,7 +1367,7 @@ Either way, the operator webhook validates schema/pinning only — it does
 >
 > `wftctl publish` targets Core's publish orchestration
 > (`POST /v1/workspaces/{ws}/publish/sessions`, design-core.md §6.3), which is
-> not implemented in Core v1.0.x (verified through v1.0.3) — the command
+> not implemented in Core v1.0.x (verified through v1.0.5) — the command
 > fails with a 404 before a
 > session exists. The Registry's push plan names a host-less repository
 > while the CLI requires a host-qualified ref, and the Registry issues no

@@ -222,22 +222,47 @@ described in §4.3.
 
 Gate loads policy packs from the file named by `policyPacksFile` — a JSON
 array of `{"name", "mode", "rules": [...]}`. The chart wires that value
-as the `GATE_POLICIES_FILE` env var only — it does not mount a file. To
-use packs in this release, add a ConfigMap-backed volume and mount to
-the Gate Deployment yourself (or bake the file into an image). The
-documented install is baseline-only; signature enforcement additionally
-needs such a pack plus the `roots` material (§4.2). Modes observed in
-practice:
+as the `GATE_POLICIES_FILE` env var only — it does **not** mount a file.
+The documented install is baseline-only: absent a pack (or a matching
+rule), every matched CREATE/UPDATE that passes the baseline is denied by
+`gate.baseline.default-deny (no matching policy for this action)` —
+including pinless-inline `AgentDefinition`s, which are exempt from the
+digest/publish baseline only. An artifact-bearing write with no Registry
+record is refused earlier by the baseline's publish-committed /
+not-tombstoned / deploy-visible rules.
 
-- `deny` — hard-deny matching resources.
-- `require-approval` — matching resources park until an approval is
-  granted (Gate's approvals inbox; the Console surfaces it).
-- `hard` with a signature mode (e.g. cosign) — matching resources must
-  carry a valid signature.
+To load packs without baking an image, add a ConfigMap-backed volume to
+the Gate Deployment yourself. This validated pack allows
+`AgentDefinition` writes in `wp-demo` (the smoke in
+[Installation §10](installation.md#10-smoke-checks)); save it as
+`packs.json`:
 
-Absent a pack, the baseline invariants plus default-deny enforce. The
-fail-closed rule is absolute: **a rule that cannot be evaluated denies** —
-an unevaluable policy is never a pass.
+```json
+[{"name":"allow-demo-definitions","mode":"hard","rules":[{"id":"gate.allow.demo-agentdefinitions","expression":"request.kind == \"AgentDefinition\" && request.namespace == \"wp-demo\"","action":"allow","severity":"info","message":"demo: definitions in wp-demo allowed"}]}]
+```
+
+Rule ids are reverse-DNS dotted. `mode` is `hard` (the verdict is
+enforced) or `audit` (evaluated and recorded without blocking); a rule's
+`action` is `allow`, `deny`, or `require-approval` (a match parks until
+an approval is granted via Gate's approvals inbox — the Console surfaces
+it). The CEL environment exposes `request{operation, kind, namespace,
+name, username, object}`, `artifact{...}`, `quota{...}`, `now`, and the
+`wp.*` builtins.
+
+```sh
+kubectl -n weftplane create configmap gate-packs --from-file=packs.json=packs.json
+kubectl -n weftplane patch deployment weftplane-gate --type strategic -p '{"spec":{"template":{"spec":{"volumes":[{"name":"gate-policies","configMap":{"name":"gate-packs"}}],"containers":[{"name":"weftplane-gate","env":[{"name":"GATE_POLICIES_FILE","value":"/etc/weftplane-gate/policies/packs.json"}],"volumeMounts":[{"name":"gate-policies","mountPath":"/etc/weftplane-gate/policies","readOnly":true}]}}}}'
+```
+
+Gate logs `policy packs loaded … packs=1`. Packs load at **startup** —
+restart the Deployment after edits. This out-of-band mount is lost when a
+chart upgrade replaces the pod template; re-apply it. Remove it with a
+strategic `$patch: delete` for the env, volume, and volumeMount, then
+delete the ConfigMap.
+
+Signature enforcement additionally needs the `roots` material (§4.2).
+The fail-closed rule is absolute: **a rule that cannot be evaluated
+denies** — an unevaluable policy is never a pass.
 
 ### 4.2 Signature-verification trust roots
 
@@ -262,10 +287,42 @@ turning on signature modes.
   `tls.secretName`), matching CREATE/UPDATE on `agentreleases`,
   `agentdefinitions`, and `mcpartifacts` in all namespaces,
   `failurePolicy: Fail`. It evaluates policy and denies fail-closed at
-  the API boundary — the object is never created, and the denial message
-  carries the prefix `policy-pending: denied by baseline: …`. Gate
-  <= 1.0.2 ships no such webhook, so writes are accepted but never
-  evaluated.
+  the API boundary — the object is never created. Gate resolves the
+  admission identity through Core (`iam.k8s_identity_mappings`): an
+  unmapped principal is denied `gate.baseline.identity-mapped` (see
+  [Installation §9](installation.md#map-kubernetes-identities-required-before-agent-crs-are-admitted)),
+  and absent a matching allow policy the denial is
+  `gate.baseline.default-deny` (packs, §4.1). The denial message shape
+  names the failing rule: `denied by baseline: …` (or `policy-pending:
+  denied by baseline: …` while a publish record is pending),
+  `denied by policy: gate.baseline.default-deny (no matching policy for
+  this action)`, or `denied by policy: <rule ids>` for a pack rule
+  denial. Gate <= 1.0.2 ships no such webhook, so writes are accepted
+  but never evaluated. Gate's NetworkPolicy (`networkPolicy.enabled=true`)
+  admits the apiserver to port 9443 from
+  `networkPolicy.apiserverIngressCIDR`, which defaults to `0.0.0.0/0` —
+  pin it to your control-plane CIDR in production.
+- **Core enforcement-presence probe (§7.9)**: Core **always** lists the
+  ValidatingWebhookConfigurations and requires one with `failurePolicy:
+  Fail` covering `agentreleases` CREATE/UPDATE; only the reachability leg
+  varies. With `CORE_GATE_URL` set (the documented install), Core issues
+  an HTTPS `GET <gate>:9443/healthz`, verified against `CORE_GATE_CA` when
+  set (the decide-channel PEM; **Core >= 1.0.5** accepts a PEM body or a
+  mounted-Secret path, 1.0.4 a PEM body only). With `CORE_GATE_CA` empty
+  or unparsable the probe keeps the system-root client — verification
+  then fails (fail-closed, never an insecure skip). Core <= 1.0.3
+  verifies the platform-CA-signed cert against system roots and reports
+  absent. With `CORE_GATE_URL` empty, the reachability leg is a TCP dial
+  to the VWC's Service endpoint. `core_policy_admission_present` is 1
+  only while the probe passes; it runs at startup and every 5 minutes.
+  While it fails, Core's own AgentRelease-creating API refuses with 503
+  `policy-enforcement-absent` unless the **Core** chart sets
+  `config.policyEnforced: "false"` (`POLICY_ENFORCED`) — the documented
+  standalone bypass, set as a **string** (values file
+  `policyEnforced: "false"` or `--set-string config.policyEnforced=false`;
+  a bare `--set config.policyEnforced=false` is boolean false and renders
+  no env var — silent no-op). The Operator chart's `policy.source: none`
+  only skips its own render gate; it does not change Core's refusal.
 - **Status**: on allow, Gate's condition writer stamps `PolicyCompliant`
   (`reason: PolicyAllowed`) on the CR status **after** admission — on by
   default; the stamp is asynchronous. Writer-off plus a
