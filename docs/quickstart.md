@@ -241,7 +241,8 @@ The access token is short-lived (15 min); refresh with
 `POST /v1/auth/sessions/refresh` body `{"refreshToken":"…"}` using the
 refresh token returned alongside it. The bootstrap token itself is burned
 at first redemption and cannot be redeemed again; a lost session needs a
-freshly staged token (§9) and a Core restart.
+freshly staged token ([Installation §9](installation.md#9-first-run-admin))
+and a Core restart.
 
 **Required next: map the Kubernetes identity.** Gate resolves the
 admission identity through Core (`iam.k8s_identity_mappings`); an
@@ -250,11 +251,13 @@ identity "system:admin" not resolved via the Core mapping)`. v1.0.x has
 no REST or CLI endpoint for mappings, so insert the row directly in
 Postgres. `principal_id` must be an active Core **user** — the
 `principal.id` from `GET /v1/whoami` (the `$P` variable above), not a
-service account:
+service account (the FK references `iam.users`). Use the principal named
+in the denial message for `k8s_principal` — `system:admin` on RKE2,
+`kubernetes-admin` on kubeadm, `kind-kind` on kind:
 
 ```sh
 kubectl -n weftplane-infra exec statefulset/weftplane-postgres -- \
-  psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','system:admin','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
+  psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','<k8s-principal>','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
 ```
 
 That target is the Appendix datastore; adjust it if yours differs.

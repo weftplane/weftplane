@@ -251,14 +251,19 @@ name, username, object}`, `artifact{...}`, `quota{...}`, `now`, and the
 
 ```sh
 kubectl -n weftplane create configmap gate-packs --from-file=packs.json=packs.json
-kubectl -n weftplane patch deployment weftplane-gate --type strategic -p '{"spec":{"template":{"spec":{"volumes":[{"name":"gate-policies","configMap":{"name":"gate-packs"}}],"containers":[{"name":"weftplane-gate","env":[{"name":"GATE_POLICIES_FILE","value":"/etc/weftplane-gate/policies/packs.json"}],"volumeMounts":[{"name":"gate-policies","mountPath":"/etc/weftplane-gate/policies","readOnly":true}]}}}}'
+kubectl -n weftplane patch deployment weftplane-gate --type strategic -p '{"spec":{"template":{"spec":{"volumes":[{"name":"gate-policies","configMap":{"name":"gate-packs"}}],"containers":[{"name":"weftplane-gate","env":[{"name":"GATE_POLICIES_FILE","value":"/etc/weftplane-gate/policies/packs.json"}],"volumeMounts":[{"name":"gate-policies","mountPath":"/etc/weftplane-gate/policies","readOnly":true}]}]}}}}'
 ```
 
 Gate logs `policy packs loaded … packs=1`. Packs load at **startup** —
 restart the Deployment after edits. This out-of-band mount is lost when a
 chart upgrade replaces the pod template; re-apply it. Remove it with a
 strategic `$patch: delete` for the env, volume, and volumeMount, then
-delete the ConfigMap.
+delete the ConfigMap:
+
+```sh
+kubectl -n weftplane patch deployment weftplane-gate --type strategic -p '{"spec":{"template":{"spec":{"volumes":[{"name":"gate-policies","$patch":"delete"}],"containers":[{"name":"weftplane-gate","env":[{"name":"GATE_POLICIES_FILE","$patch":"delete"}],"volumeMounts":[{"name":"gate-policies","$patch":"delete"}]}]}}}}'
+kubectl -n weftplane delete configmap gate-packs
+```
 
 Signature enforcement additionally needs the `roots` material (§4.2).
 The fail-closed rule is absolute: **a rule that cannot be evaluated

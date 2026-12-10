@@ -401,7 +401,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   with `registry.url` unset denies every artifact-bearing write
   (pinless-inline definitions are exempt from the digest/publish baseline
   but still need an allow pack). A Gate outage with `failurePolicy: Fail`
-  denies matched writes.
+  denies matched writes — a call that cannot be delivered (no endpoint,
+  TLS failure) is a deny, not a pass.
 - **Fix:** read the rule name in the message. For `identity-mapped` or
   `default-deny`, see the dedicated entries below; for a missing publish
   record, use a pinless-inline definition until publish orchestration
@@ -426,13 +427,17 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   principal has no mapping. v1.0.x Core has **no REST or CLI endpoint**
   for mappings.
 - **Fix:** insert the mapping row directly in Postgres. `principal_id`
-  must be an active Core **user** (an `iam.users` row; the join ignores
-  service-account principals) — take the id from `GET /v1/whoami` →
-  `principal.id`. Any Kubernetes principal string (`system:admin`,
-  `system:serviceaccount:<ns>:<name>`) can be mapped to it:
+  must be an active Core **user** (an `iam.users` row — the FK references
+  `iam.users`, so Core service-account ids are not valid values) — take
+  the id from `GET /v1/whoami` → `principal.id`. Any Kubernetes principal
+  string (`system:admin`, `system:serviceaccount:<ns>:<name>`) can be
+  mapped to it; use the principal named in the denial message
+  (`system:admin` on RKE2, `kubernetes-admin` on kubeadm, `kind-kind` on
+  kind). A row with `principal_id` NULL is an explicit deny (deny-wins
+  across all clusters):
   ```sh
   kubectl -n weftplane-infra exec statefulset/weftplane-postgres -- \
-    psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','system:admin','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
+    psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','<k8s-principal>','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
   ```
   The target above is the Appendix datastore; adjust it if yours differs.
   `psql -U postgres` is a superuser connection — the owning app role

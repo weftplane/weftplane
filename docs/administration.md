@@ -1189,7 +1189,7 @@ behaviors below are implemented defaults, not bugs to work around.
 
 Artifact-bearing AgentReleases cannot reach `PolicyCompliant` on v1.0.x:
 `wftctl publish` targets Core publish orchestration that Core v1.0.x does
-not implement (verified through v1.0.4; 404), the Registry's push plan is host-less while the CLI
+not implement (verified through v1.0.5; 404), the Registry's push plan is host-less while the CLI
 requires a host-qualified ref, and no push credentials are issued — so no
 Registry publish record can be created. Gate's baseline
 `publish-committed` rule therefore denies such releases by design; use

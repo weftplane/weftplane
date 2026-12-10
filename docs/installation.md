@@ -662,7 +662,9 @@ unless the **Core** chart sets `config.policyEnforced: "false"`
 chart's `with` guard renders no env var — the bypass silently no-ops. The Operator
 chart's `policy.source: none` only skips the Operator's own render gate;
 it does **not** change Core's refusal. A Gate outage denies matched
-writes — the documented fail-closed posture.
+writes: with `failurePolicy: Fail`, a webhook call that cannot be
+delivered (no Ready endpoint, TLS handshake failure) denies — the
+documented fail-closed posture.
 
 > **Upgrade note.** If a `weftplane-gate-policy.weftplane.io`
 > ValidatingWebhookConfiguration already exists from an out-of-band
@@ -1178,14 +1180,18 @@ administrator inserts the row directly in Postgres. Schema `iam`, table
 `k8s_identity_mappings`, primary key `(cluster_name, k8s_principal)`,
 columns `principal_id uuid references iam.users(id)` and
 `created_by uuid not null`. The mapped `principal_id` **must be an
-active Core USER** (an `iam.users` row) — the join ignores
-service-account principals. Any Kubernetes principal string
-(`system:admin`, `system:serviceaccount:<ns>:<name>`) can be mapped to
-that user id; take the id from `GET /v1/whoami` → `principal.id`:
+active Core USER** (an `iam.users` row) — the FK references `iam.users`,
+so Core service-account ids (`iam.service_accounts`) are not valid
+values. Any Kubernetes principal string (`system:admin`,
+`system:serviceaccount:<ns>:<name>`) can be mapped to that user id; take
+the id from `GET /v1/whoami` → `principal.id`. A row with
+`principal_id` NULL is an **explicit deny**: `LookupK8sIdentity` treats
+it as deny-wins for that principal across all clusters, even when another
+row would resolve an active user.
 
 ```sh
 kubectl -n weftplane-infra exec statefulset/weftplane-postgres -- \
-  psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','system:admin','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
+  psql -U postgres -d postgres -c "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','<k8s-principal>','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
 ```
 
 The target above is the Appendix datastore (StatefulSet
@@ -1357,7 +1363,8 @@ On gate **< 1.0.3** (no policy webhook) the same apply is accepted by the
 operator's schema webhook (which checks schema and digest pinning, not the
 Registry catalog), Gate never sees the write, and the Operator parks the
 release `Ready=False, reason=PolicyBlocked` because `PolicyCompliant` is
-absent. Upgrade the gate chart to 1.0.3.
+absent. Upgrade the gate chart to 1.0.4 — the current cut (1.0.3 first
+ships the webhook; 1.0.4 also fixes the dry-run write).
 
 Either way, the operator webhook validates schema/pinning only — it does
 **not** evaluate policy; the policy verdict comes from Gate
