@@ -44,7 +44,7 @@ default image tag is its `appVersion`.
 | Chart (`oci://ghcr.io/weftplane/<chart>`) | Chart | Image (`ghcr.io/weftplane/<image>`) |
 |---|---|---|
 | `weftplane-registry` | 1.0.2 | `weftplane-registry:v1.0.2` |
-| `weftplane-gate` | 1.0.2 | `weftplane-gate:v1.0.2` |
+| `weftplane-gate` | 1.0.3 | `weftplane-gate:v1.0.3` |
 | `weftplane-operator` | 1.0.2 | `weftplane-operator:v1.0.2` |
 | `weftplane-core` | 1.0.3 | `weftplane-core:v1.0.3` |
 | `weftplane-fleet` | 1.0.2 | `weftplane-fleet:v1.0.2` |
@@ -471,12 +471,20 @@ shared ingest-token Secret. At minimum, stage per component:
     -d '{"name":"studio"}' | jq -r .id)
 
   # 2. Bind it: publisher covers workspace.read, project.read, artifact.read,
-  #    artifact.publish, release.read, events.read, logs.read — enough for
-  #    Studio's /v1/artifacts, /v1/resolve, /v1/whoami. An SA cannot hold
-  #    admin or approver.
+  #    artifact.publish, release.read, events.read, logs.read — the catalog
+  #    reads Studio needs (/v1/artifacts, /v1/resolve, /v1/whoami). An SA
+  #    cannot hold admin or approver.
   curl -X POST https://<core-address>/v1/workspaces/<workspace>/role_bindings \
     -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
     -d '{"scope":"workspace","role":{"name":"publisher"},"subject":{"type":"service_account","id":"'"$SA_ID"'"}}'
+
+  # 2b. When Studio's executor is enabled (executor.enabled=true), bind author
+  #     as well: the executor POSTs /v1/sandboxes as the same Studio service
+  #     principal, so it needs sandbox.read/sandbox.write (plus artifact.read).
+  #     publisher alone gets 403 policy-denied on sandbox calls.
+  curl -X POST https://<core-address>/v1/workspaces/<workspace>/role_bindings \
+    -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
+    -d '{"scope":"workspace","role":{"name":"author"},"subject":{"type":"service_account","id":"'"$SA_ID"'"}}'
 
   # 3. Mint the API token (default TTL 90 days, max 365; optional expiresAt).
   STUDIO_TOKEN=$(curl -s -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts/$SA_ID/tokens \
@@ -580,7 +588,7 @@ kubectl -n weftplane logs deploy/weftplane-registry | tail -5   # no migration c
 
 ```sh
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.2 -n weftplane \
+  --version 1.0.3 -n weftplane \
   --set fullnameOverride=weftplane-gate \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
@@ -588,6 +596,7 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   --set core.tls.clientCASecret=core-client-ca \
   --set tls.secretName=gate-serving-tls \
   --set tls.clientCAKey=ca.crt \
+  --set webhook.enabled=true \
   --set conditionWriter.clusterScoped=true \
   --set roots.existingSecret=gate-roots \
   --set roots.keyringFile=/etc/weftplane-gate/roots/keyring.pem \
@@ -603,6 +612,7 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
 | `core.url` | `""` | Core's **policy-decision** port 9443 — not its ops 8081 |
 | `core.tls.existingSecret` / `core.tls.clientCASecret` | `""` | `sa/gate` client keypair; the CA verifying Core's serving cert |
 | `tls.secretName` / `tls.clientCAKey` | `""` / `""` | Serving cert/key + client-CA key in the same Secret — without the client-CA key, eval/audit/approvals refuse to serve |
+| `webhook.enabled` | `true` | Ships the §5.1 ValidatingWebhookConfiguration for `agents.weftplane.io` writes; requires `tls.secretName`; set `false` only when admission is wired out-of-band |
 | `policyPacksFile` | `""` | JSON policy packs ([Configuration §4](configuration.md#4-gate-policy)) |
 | `policyClients` | `sa/gateway` | Byte-exact principals allowed to pull compiled policy |
 | `postgres.existingSecret` | `""` | A configured-but-unreachable Postgres fails startup |
@@ -612,11 +622,41 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
 | `roots.existingSecret` / `.keyringFile` | `""` | Cosign keyring mounted at `/etc/weftplane-gate/roots`; without it signature rules **deny unevaluated** (a smoke release under a pack with a signature rule never stamps) |
 | `roots.ociBackend` / `.ociCredentialsSecret` | `""` | The OCI backend Gate pulls signatures/blobs from (keys `username`, `password`) — your distribution backend ([Appendix](appendix-datastore.md)) or mirror |
 
+Gate **>= 1.0.3** ships `weftplane-gate-policy.weftplane.io` as a regular
+chart resource whenever `webhook.enabled` (default true) and
+`tls.secretName` are set — no hook, no `kubectl` step. It matches
+CREATE/UPDATE on `agentreleases`, `agentdefinitions`, and `mcpartifacts`
+in `agents.weftplane.io/v1alpha1`, scope `*`, and posts to `/admission` on
+the admission port (9443) with `failurePolicy: Fail`, `sideEffects: None`.
+Its `caBundle` is copied from key `ca.crt` in the `tls.secretName`
+Secret, so **stage that Secret before install** (§5). The owner
+annotation `weftplane.io/webhook-owner: gate` identifies the config as
+Gate-owned (design-gate §5.1) but is **not** what Core's probe keys on:
+Core's §7.9 enforcement-presence probe lists all
+ValidatingWebhookConfigurations, requires a webhook with
+`failurePolicy: Fail` that covers CREATE/UPDATE on
+`agents.weftplane.io/v1alpha1` `agentreleases`, then TCP-dials its
+Service endpoint — the ops metric `core_policy_admission_present` is 1
+only while that passes. A Gate outage denies matched writes — the
+documented fail-closed posture.
+
+> **Upgrade note.** If a `weftplane-gate-policy.weftplane.io`
+> ValidatingWebhookConfiguration already exists from an out-of-band
+> wiring, **delete it before `helm upgrade`** — Helm refuses to adopt
+> resources it does not own.
+
+Charts **<= 1.0.2** render no VWC: writes are accepted by the operator's
+schema webhook but never evaluated, so every gated resource parks
+`PolicyBlocked`. Upgrade to 1.0.3.
+
 **Verify:**
 
 ```sh
 kubectl -n weftplane rollout status deploy/weftplane-gate
 kubectl get clusterrolebinding | grep condition-writer   # present — no binding means releases park PolicyBlocked
+kubectl get validatingwebhookconfigurations weftplane-gate-policy.weftplane.io   # present; failurePolicy Fail
+kubectl get validatingwebhookconfigurations weftplane-gate-policy.weftplane.io \
+  -o jsonpath='{.webhooks[0].clientConfig.caBundle}' | wc -c   # > 0
 kubectl -n weftplane logs deploy/weftplane-gate | grep -i 'refus'   # empty = good
 ```
 
@@ -1041,12 +1081,36 @@ wftctl login --bootstrap-token             # token is read at the no-echo prompt
 
 `--bootstrap-token` is a boolean flag — the token is read from the prompt
 (or stdin via `wftctl login --bootstrap-token < token.txt`), never from a
-command-line argument. The login auto-executes the bootstrap checklist
-with the token's session — workspace `default` (created, or adopted if it
-exists), project `default` in it, and the `admin` role granted to
-`user:bootstrap-admin` (scope `workspace:default`) — then destroys the
-session; if a step fails, the session is kept and the remaining steps
-plus the error are printed.
+command-line argument. The login **redeems** the token — Core burns it
+atomically at redemption (`POST /v1/auth/bootstrap/session`) **before**
+the checklist runs, so a successful redemption cannot be reused — then
+executes the bootstrap checklist via REST: workspace `default` (created,
+or adopted if it exists), project `default` in it, and the `admin` role
+granted to the session's own principal (scope `workspace:default`).
+
+The login then **persists the refreshable admin session in the OS
+keyring** — it does **not** destroy the session. That session is your
+working admin credential (`wftctl logout` revokes it). If a checklist
+step fails, the session is still persisted and the remaining steps are
+printed, so you can finish them by hand. CLI 1.0.2 has **no `iam`
+commands**, so any remaining checklist steps must be completed via the
+Core REST API ([Configuration §1](configuration.md#1-workspaces-projects-and-roles)).
+
+**REST alternative (when you need a bearer token).** Instead of
+`wftctl login --bootstrap-token`, redeem the token directly and export
+the access token:
+
+```sh
+TOKENS=$(curl -s -X POST https://<core-address>/v1/auth/bootstrap/session \
+  -H 'Content-Type: application/json' \
+  -d '{"token":"<wfp_boot_…>","client":"cli"}')
+export WFTCTL_TOKEN=$(echo "$TOKENS" | jq -r .accessToken)   # 15 min; refresh with refreshToken
+```
+
+The access token is short-lived (15 minutes); refresh it with
+`POST /v1/auth/sessions/refresh` body `{"refreshToken":"<wfp_srt_…>"}`.
+The bootstrap token is single-use — **pick one path**: redeem via REST
+**or** run `wftctl login --bootstrap-token`, never both.
 
 GitOps alternative: stage your own token (prefix `wfp_boot_`, `printf
 '%s'` — §5) in a Secret and point Core's chart at it via
@@ -1073,9 +1137,12 @@ end-to-end proof is a **pinless-inline** `AgentDefinition` — no
 digest/publish baseline (the digestless exemption for pinless-inline
 definitions).
 
-**1. The success path: a pinless-inline definition.** The apply is the
-admission leg — the Operator's validating webhook evaluates it; Gate's
-condition writer then stamps the CR status.
+**1. The success path: a pinless-inline definition.** The Operator's
+schema validating webhook admits the apply (schema/pin validation only);
+Gate's policy webhook (gate >= 1.0.3) then evaluates it. A pinless-inline
+definition is exempt from the digest/publish baseline, so Gate allows it,
+records the decision, and the condition writer stamps `PolicyCompliant`
+on the CR status **after** admission — wait a few seconds for the stamp.
 
 ```sh
 kubectl create namespace wp-demo
@@ -1107,22 +1174,26 @@ status:
   conditions:
     - type: PolicyCompliant
       status: "True"
-      # reason, message, lastTransitionTime omitted
+      reason: PolicyAllowed
+      # message, lastTransitionTime omitted
 ```
 
-`PolicyCompliant=True` on a digestless, pinless inline definition proves
-the operator → Gate chain end-to-end: admission ran, policy evaluated,
-and the decision landed on the resource. Rendering it into a runtime
-object still needs an adapter enabled on the Operator — with none (the
-default) the `SyncFailed` condition carries `AdapterMissing`, while
-admission and stamping still work (Administration §4.5).
+`PolicyCompliant=True` with reason `PolicyAllowed` on a digestless,
+pinless inline definition proves the operator → Gate chain end-to-end:
+admission ran, policy evaluated, and the decision landed on the resource
+(the stamp is asynchronous — it lands a few seconds after admission).
+Rendering it into a runtime object still needs an adapter enabled on the
+Operator — with none (the default) the `SyncFailed` condition carries
+`AdapterMissing`, while admission and stamping still work
+(Administration §4.5).
 
 **2. The fail-closed path: an artifact-bearing release with no publish
 record.** Generate a syntactically valid digest that the Registry has
 never published, then apply a release that references it. The digest
 appears **twice** and both are admission-enforced: `spec.artifact.digest`
-(pattern `^sha256:[0-9a-f]{64}$`) and the
-`annotations.weftplane.io/digest` annotation, which must carry the same
+(pattern `^sha256:[0-9a-f]{64}$`) and the digest annotation
+(`annotations.weftplane.io/digest` is canonical; the legacy
+`weftplane.io/digest` is also accepted), which must carry the same
 value. The `AgentRelease` grammar forbids a port inside `repository`.
 
 ```sh
@@ -1149,27 +1220,35 @@ spec:
 
 ```sh
 kubectl apply -f smoke-release.yaml
-# agentrelease.agents.weftplane.io/smoke-release created
-kubectl -n wp-demo get agentrelease smoke-release -o yaml
 ```
 
-Admission **accepts** the release: the operator's validating webhook
-checks the schema and digest pinning, not the Registry catalog. Gate then
-evaluates it and the Operator parks the release `Ready=False,
-reason=PolicyBlocked` because `PolicyCompliant` is absent — Gate's
-baseline `publish-committed` denial (digest unknown in the Registry view)
-is the cause. **This refusal is correct fail-closed behaviour, not a
-bug.** With the condition writer scoped as in §6.2
-(`conditionWriter.clusterScoped=true`) Gate's condition lands on the
-release status in `wp-demo`; without a writer binding there the release
-still parks `PolicyBlocked` (the Operator's gate check is
-condition-based), so the smoke works either way
+With gate **>= 1.0.3**, the apply is **rejected at admission** by
+kube-apiserver — the release is never created, so there is no object to
+park. The error is the policy webhook's denial:
+
+```text
+Error from server: error when creating "smoke-release.yaml": admission webhook "policy.weftplane.io" denied the request: policy-pending: denied by baseline: gate.baseline.publish-committed (<detail>)
+```
+
+Gate's baseline `publish-committed` rule denies because the digest has no
+Registry publish record. **This refusal is correct fail-closed behaviour,
+not a bug** — the artifact-bearing release is refused at the API
+boundary.
+
+On gate **< 1.0.3** (no policy webhook) the same apply is accepted by the
+operator's schema webhook (which checks schema and digest pinning, not the
+Registry catalog), Gate never sees the write, and the Operator parks the
+release `Ready=False, reason=PolicyBlocked` because `PolicyCompliant` is
+absent. Upgrade the gate chart to 1.0.3.
+
+Either way, the operator webhook validates schema/pinning only — it does
+**not** evaluate policy; the policy verdict comes from Gate
 ([Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
 
 > **Known limitation on v1.0.x**
 >
 > `wftctl publish` targets Core's publish orchestration
-> (`POST /v1/workspaces/{ws}/publishes`, design-core.md §6.3), which is
+> (`POST /v1/workspaces/{ws}/publish/sessions`, design-core.md §6.3), which is
 > not implemented in Core v1.0.x (verified through v1.0.3) — the command
 > fails with a 404 before a
 > session exists. The Registry's push plan names a host-less repository

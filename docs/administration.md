@@ -55,9 +55,9 @@ Four paths cover the platform (full detail in
    dispatches to the other services. The Console never talks to
    Kubernetes directly, and agents never reach Core's browser surface.
 2. **Reconcile path** — a CR write (from Core, GitOps, or `wftctl`)
-   is reconciled by the Operator; Gate evaluates it and stamps
-   `PolicyCompliant` on its status; once that condition is `True` the
-   enabled adapter renders runtime resources.
+   is reconciled by the Operator; Gate evaluates it at admission and its
+   condition writer stamps `PolicyCompliant` on the status; once that
+   condition is `True` the enabled adapter renders runtime resources.
 3. **Data path** — agent pods send model/MCP/A2A traffic through the
    Gateway to external providers and servers.
 4. **Cluster path** — the Weft Agent holds one outbound TLS connection
@@ -335,7 +335,7 @@ helm install registry oci://ghcr.io/weftplane/weftplane-registry \
 
 ```sh
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.2 -n weftplane \
+  --version 1.0.3 -n weftplane \
   --set fullnameOverride=weftplane-gate \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
@@ -343,6 +343,7 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   --set core.tls.clientCASecret=core-client-ca \
   --set tls.secretName=gate-serving-tls \
   --set tls.clientCAKey=ca.crt \
+  --set webhook.enabled=true \
   --set conditionWriter.clusterScoped=true \
   --set roots.existingSecret=gate-roots \
   --set roots.keyringFile=/etc/weftplane-gate/roots/keyring.pem \
@@ -356,6 +357,23 @@ helm install gate oci://ghcr.io/weftplane/weftplane-gate \
   decision denies; without the client-CA key on the serving secret,
   Gate refuses eval/audit/approval traffic on 9443 (only the
   cert-less webhook and `/healthz` answer).
+- **Chart-shipped admission webhook (gate >= 1.0.3).** With
+  `webhook.enabled=true` (default) and `tls.secretName` set, the chart
+  renders `weftplane-gate-policy.weftplane.io` as a regular resource:
+  CREATE/UPDATE on `agentreleases`, `agentdefinitions`, and
+  `mcpartifacts` in all namespaces, `failurePolicy: Fail`, posting to
+  `/admission` on the admission port. `caBundle` is copied from `ca.crt`
+  in the `tls.secretName` Secret — stage it **before** install. The owner
+  annotation `weftplane.io/webhook-owner: gate` identifies the config as
+  Gate-owned (design-gate §5.1) but is **not** the probe key: Core's
+  §7.9 enforcement-presence probe lists all ValidatingWebhookConfigurations,
+  requires one with `failurePolicy: Fail` covering CREATE/UPDATE on
+  `agents.weftplane.io/v1alpha1` `agentreleases`, then TCP-dials its
+  Service endpoint; `core_policy_admission_present` is 1 only while that
+  passes. Upgrading from <= 1.0.2 adds the VWC; delete any out-of-band
+  VWC of that name first (Helm will not adopt resources it does not own).
+  `webhook.enabled=false` is an escape hatch only for admission wired
+  out-of-band.
 - **Resource names.** The gate chart's fullname helper renders
   `<release>-<chart>` (release `gate` → `gate-weftplane-gate`), which
   would miss every cross-chart URL — hence
@@ -699,9 +717,17 @@ helm install studio oci://ghcr.io/weftplane/weftplane-studio \
   run/judge disabled); the exchange credential is a projected
   service-account token (audience `weftplane-gateway`).
 - `executor.enabled` turns on the run lifecycle driver — requires
-  `core.url`, the principal Secret, and `gateway.url`, and is a
-  single-writer loop: **keep `replicaCount` at 1 when enabled** (the
-  template refuses to render otherwise; default replicaCount is 2).
+  `core.url`, the principal Secret, `gateway.url`, and `executor.evalModel`
+  (rendered as `STUDIO_EVAL_MODEL`; the API fail-fasts at boot without it:
+  "executor: STUDIO_EVAL_MODEL is required when STUDIO_EXECUTOR_ENABLED is
+  set: eval sessions have no model"). It is a single-writer loop: **keep
+  `replicaCount` at 1 when enabled** (the template refuses to render
+  otherwise; default replicaCount is 2). The Studio service account must
+  carry **both** `publisher` and `author` workspace bindings when the
+  executor is enabled — the executor POSTs `/v1/sandboxes` as the same
+  principal, and `author` supplies sandbox.read/sandbox.write (publisher
+  alone is 403 policy-denied on sandbox calls; see
+  [Installation §4](installation.md#4-generating-key-material)).
 - `service.type` / `service.nodePort` (new in 1.0.1) expose the API
   port — mind the NetworkPolicy: the API port admits only the release
   namespace plus `networkPolicy.allowedPeerNamespaces`, so pin your
@@ -873,21 +899,24 @@ wftctl login --bootstrap-token
 no-echo prompt, or from stdin (`wftctl login --bootstrap-token <
 token.txt`). It is never taken as a command-line argument.
 
-The token burns on first use — but not before the setup checklist
-runs. `wftctl login --bootstrap-token` **auto-executes the §6.1
-bootstrap checklist** with the token's session, then destroys the
-session:
+The login **redeems** the token — Core burns it atomically at redemption
+(`POST /v1/auth/bootstrap/session`) **before** the checklist runs — then
+executes the bootstrap checklist via REST:
 
 1. workspace `default` (created, or adopted if it already exists),
 2. project `default` in workspace `default`,
-3. role `admin` granted to subject `user:bootstrap-admin`, scope
+3. role `admin` granted to the session's own principal, scope
    `workspace:default`.
 
-If a step fails, the session is kept and the remaining steps plus the
-error are printed (exit non-zero) so you can retry or finish by hand;
-on success you are left logged in as the admin. Create real users and
-service accounts afterward — the bootstrap identity is not for daily
-use.
+The login then **persists the refreshable admin session in the OS
+keyring** — it does **not** destroy the session. That session is the
+working admin credential (`wftctl logout` revokes it). If a step fails,
+the session is still persisted and the remaining steps plus the error are
+printed, so you can finish them by hand. CLI 1.0.2 has **no `iam`
+commands**, so any remaining steps must be done via the Core REST API
+([Configuration §1](configuration.md#1-workspaces-projects-and-roles)).
+Create real users and service accounts afterward — the bootstrap identity
+is not for daily use.
 
 GitOps alternative: stage your own token in a Secret and point the
 chart at it with `bootstrap.existingSecret` (wired as a secretKeyRef
@@ -946,9 +975,11 @@ curl <core>:8081/healthz                      # and /readyz
 wftctl version && wftctl whoami
 ```
 
-The full end-to-end loop (apply an AgentDefinition + AgentRelease,
-watch the Operator render it, Gate stamp `PolicyCompliant`, list with
-`wftctl get agents` — there is no `get releases`) is the smoke path in
+The full end-to-end loop — apply a pinless-inline AgentDefinition, let
+Gate evaluate it at admission and its condition writer stamp
+`PolicyCompliant`, then check the CR with `kubectl` (`wftctl get agents`
+lists releases in project namespaces only, so a definition-only smoke
+adds no row) — is the smoke path in
 [Installation §10](installation.md#10-smoke-checks).
 
 ## 7. Day-2 operations

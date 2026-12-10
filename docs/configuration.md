@@ -71,7 +71,7 @@ curl -X POST https://<core-address>/v1/workspaces/<workspace>/role_bindings \
 
 Two rules reject malformed binds with a 422:
 
-- `subject.type` is `service_account` (not `sa`) or `user`.
+- `subject.type` is `user`, `group`, or `service_account` (not `sa`).
 - `subject.id` is the subject's **UUID**, not its name.
 
 One more constraint is policy, not syntax: **service accounts cannot hold
@@ -212,7 +212,11 @@ Policy evaluation for deploys is Gate's evaluation pipeline; with
 `policy.source=gate` the Operator renders a release only once Gate has
 stamped `PolicyCompliant=True` on it (the default `none` runs a
 standalone Operator with no policy evaluation — an explicit trade-off the
-chart warns about).
+chart warns about). Two validating webhooks are in play: the Operator's
+schema webhook (chart >= 1.0.2) validates CR schema and pinning only and
+does **not** evaluate policy; Gate's policy webhook (chart >= 1.0.3)
+evaluates policy and denies fail-closed at the API boundary. Both are
+described in §4.3.
 
 ### 4.1 Policy packs
 
@@ -245,19 +249,29 @@ turning on signature modes.
 
 ### 4.3 Where policy attaches
 
-- **Admission**: every `agents.weftplane.io` CREATE/UPDATE hits the
-  **Operator's** validating webhook (operator chart ≥ 1.0.2 ships the
-  ValidatingWebhookConfiguration from `helm install` alone — see
-  [Installation §6.3](installation.md#63-operator)); `failurePolicy`
-  defaults to `Fail`. The webhook checks the CR schema, digest pinning,
-  referentials, and placeholder/variable consistency — it does not call
-  Gate, so admission alone is not a policy verdict.
-- **Status**: Gate's condition writer stamps `PolicyCompliant` (and
-  related conditions) on CR status after admission — on by default;
-  writer-off plus a `require-approval` verdict parks forever. With
-  `policy.source=gate` the Operator waits for `PolicyCompliant=True` and
-  parks the resource `Ready=False, reason=PolicyBlocked` when the
-  condition is absent.
+- **Admission (operator schema webhook)**: the Operator's validating
+  webhook (operator chart >= 1.0.2, `webhook.enabled=true` — see
+  [Installation §6.3](installation.md#63-operator)) covers **eight** of
+  the nine `agents.weftplane.io` kinds (`sandboxruns` is not gated),
+  excludes `weftplane-system` and the operator release namespace, and
+  validates CR schema, digest pinning, referentials, and
+  placeholder/variable consistency. `failurePolicy` defaults to `Fail`.
+  It does **not** evaluate policy.
+- **Admission (Gate policy webhook)**: gate chart >= 1.0.3 ships
+  `weftplane-gate-policy.weftplane.io` (`webhook.enabled=true` +
+  `tls.secretName`), matching CREATE/UPDATE on `agentreleases`,
+  `agentdefinitions`, and `mcpartifacts` in all namespaces,
+  `failurePolicy: Fail`. It evaluates policy and denies fail-closed at
+  the API boundary — the object is never created, and the denial message
+  carries the prefix `policy-pending: denied by baseline: …`. Gate
+  <= 1.0.2 ships no such webhook, so writes are accepted but never
+  evaluated.
+- **Status**: on allow, Gate's condition writer stamps `PolicyCompliant`
+  (`reason: PolicyAllowed`) on the CR status **after** admission — on by
+  default; the stamp is asynchronous. Writer-off plus a
+  `require-approval` verdict parks forever. With `policy.source=gate` the
+  Operator waits for `PolicyCompliant=True` and parks the resource
+  `Ready=False, reason=PolicyBlocked` when the condition is absent.
 - **Runtime**: compiled policy distributes over mTLS to `policyClients`
   principals (default `sa/gateway`) — the Gateway pulls the compiled
   document for run-lease evaluation. Entries are byte-exact principal

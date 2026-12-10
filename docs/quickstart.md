@@ -137,7 +137,7 @@ helm install registry oci://ghcr.io/weftplane/weftplane-registry \
   --set backend.existingSecret=registry-backend --set postgres.existingSecret=registry-db
 
 helm install gate oci://ghcr.io/weftplane/weftplane-gate \
-  --version 1.0.2 -n weftplane \
+  --version 1.0.3 -n weftplane \
   --set fullnameOverride=weftplane-gate \
   --set registry.url=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
   --set core.url=https://weftplane-core.weftplane.svc.cluster.local:9443 \
@@ -204,21 +204,39 @@ Verify each release before moving to the next — the per-chart checks are in
 kubectl get crds | grep -c agents.weftplane.io        # 9
 helm list -n weftplane                                # all releases deployed
 kubectl -n weftplane get pods                         # all Running/Ready
-kubectl get validatingwebhookconfigurations           # the operator's admission VWC is present
+kubectl get validatingwebhookconfigurations           # both: the operator's schema VWC and weftplane-gate-policy.weftplane.io
 ```
 
 ## 5. First-run admin
 
 Core mints a single-use, 24-hour admin token (`wfp_boot_` prefix) into the
-`weftplane-core-bootstrap` Secret. Log in with it — the login auto-creates
-workspace `default`, project `default`, and the bootstrap admin binding:
+`weftplane-core-bootstrap` Secret. For the REST calls in §6 you need a
+bearer token, so redeem it over the API and run the bootstrap checklist
+(workspace `default`, project `default`, admin binding for the session
+principal) with the returned access token:
 
 ```sh
-kubectl -n weftplane get secret weftplane-core-bootstrap \
-  -o jsonpath='{.data.token}' | base64 -d   # single use, 24h TTL
-wftctl login --bootstrap-token             # token is read at the no-echo prompt
-wftctl whoami
+kubectl -n weftplane port-forward svc/weftplane-core 8081:8081 &
+CORE=http://localhost:8081
+BOOT_TOKEN=$(kubectl -n weftplane get secret weftplane-core-bootstrap -o jsonpath='{.data.token}' | base64 -d)   # single use, 24h TTL
+TOKENS=$(curl -s -X POST "$CORE/v1/auth/bootstrap/session" -H 'Content-Type: application/json' -d "{\"token\":\"$BOOT_TOKEN\",\"client\":\"cli\"}")
+export WFTCTL_TOKEN=$(echo "$TOKENS" | jq -r .accessToken)
+# checklist: workspace default, project default, admin binding for the session principal
+curl -s -X POST "$CORE/v1/workspaces" -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' -d '{"name":"default"}'          # 409 = exists, adopt
+curl -s -X POST "$CORE/v1/workspaces/default/projects" -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' -d '{"name":"default"}'
+P=$(curl -s "$CORE/v1/whoami" -H "Authorization: Bearer $WFTCTL_TOKEN")
+curl -s -X POST "$CORE/v1/workspaces/default/role_bindings" -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"scope\":\"workspace\",\"role\":{\"name\":\"admin\"},\"subject\":{\"type\":\"$(echo "$P" | jq -r .principal.type)\",\"id\":\"$(echo "$P" | jq -r .principal.id)\"}}"
 ```
+
+The bootstrap token is **single-use** and burned at redemption — do
+**not** also run `wftctl login --bootstrap-token` afterwards. CLI
+alternative: `wftctl login --bootstrap-token` performs the same checklist
+and stores a refreshable session in the OS keyring (choose one path; use
+it when you drive everything with `wftctl` and don't need a REST bearer).
+The access token is short-lived (15 min); refresh with
+`POST /v1/auth/sessions/refresh` body `{"refreshToken":"…"}` or repeat the
+REST redemption with a fresh token.
 
 The Console's session-pickup login is disabled by chart default; enable it
 with `--set pickupDisabled=0` (or configure OIDC) if you plan to log in
@@ -229,10 +247,11 @@ set `--set csp.upgradeInsecureRequests=false` — see
 ## 6. Attach a workload cluster
 
 1. Register it (Platform-admin scope) — the response carries a single-use
-   `wfp_abt_` agent-bootstrap token. The curl uses `$WFTCTL_TOKEN`, a platform-admin bearer
-   token exported in your shell —
-   [Configuration §1.1](configuration.md#11-service-accounts-and-tokens)
-   shows how to obtain one:
+   `wfp_abt_` agent-bootstrap token. The curl uses `$WFTCTL_TOKEN`, the
+   platform-admin bearer exported in §5. In these curls `<core-address>`
+   is your exposed API endpoint (a TLS-terminating ingress/LB in front of
+   Core's 8081); for the local quickstart use `$CORE`
+   (`http://localhost:8081`):
 
    ```sh
    curl -X POST https://<core-address>/v1/clusters \
@@ -254,26 +273,38 @@ set `--set csp.upgradeInsecureRequests=false` — see
 ## 7. Smoke check the loop
 
 ```sh
-wftctl get agents          # the release list (there is no `get releases`)
+wftctl get agents          # releases in project namespaces only (there is no `get releases`)
 curl localhost:8081/healthz   # after kubectl -n weftplane port-forward svc/weftplane-core 8081:8081
 ```
 
+The §5 port-forward on 8081 may still be running in the background —
+reuse it, or re-open it with the command above.
+
 Then prove the loop with a **pinless-inline `AgentDefinition`** — no
 artifact reference — which Gate exempts from the digest/publish
-baseline: the apply is admitted by the operator's validating webhook,
-Gate stamps `PolicyCompliant=True` on the CR status — prove it with
-`kubectl -n wp-demo get agentdefinition smoke-inline -o yaml`. Note that
-`wftctl get agents` lists releases, so a definition-only smoke adds no
-row there. Artifact-bearing releases cannot reach
-`PolicyCompliant` on v1.0.x — publish orchestration is not implemented;
-see the limitation box in
-[Installation §10](installation.md#10-smoke-checks). Rendering
-into a runtime object additionally needs an Operator adapter enabled
+baseline. On gate >= 1.0.3 the Operator's schema webhook admits the
+apply and Gate's policy webhook evaluates it; Gate's condition writer
+then stamps `PolicyCompliant=True` with `reason: PolicyAllowed` on the CR
+status (the stamp is asynchronous — wait a few seconds). Prove it with
+`kubectl -n wp-demo get agentdefinition smoke-inline -o yaml`. Use
+`kubectl` for this check: `wftctl get agents` lists releases in project
+namespaces only, so a definition-only smoke adds no row there — and a
+release in `wp-demo` (not a project namespace) won't appear either.
+
+An artifact-bearing release whose digest has no Registry publish record
+is **admission-DENIED** on gate >= 1.0.3 — never created, no object to
+park. On older gate charts (<= 1.0.2, no policy webhook) the same apply
+is accepted and then parks `Ready=False, reason=PolicyBlocked`. Either
+way artifact-bearing releases cannot reach `PolicyCompliant` on v1.0.x —
+publish orchestration is not implemented; see the limitation box in
+[Installation §10](installation.md#10-smoke-checks). Rendering into a
+runtime object additionally needs an Operator adapter enabled
 (Administration §4.5) — with none, the release's `SyncFailed` condition
-carries `AdapterMissing` while listing and stamping still work. A
-release stuck `PolicyBlocked` is the
+carries `AdapterMissing` while listing and stamping still work. A release
+that parks is the
 [Troubleshooting §3](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)
-checklist.
+checklist; a create/update denied at admission is the Gate-webhook entry
+there too.
 
 Where to go next: [Installation](installation.md) for the complete value
 surface and production posture, [Configuration](configuration.md) for

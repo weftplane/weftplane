@@ -234,8 +234,9 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 ### `422 {"subject.type": "unknown subject type"}` on role binding
 
 - **Symptom:** `POST /v1/workspaces/<ws>/role_bindings` rejects the bind.
-- **Cause:** `subject.type` must be `service_account` (not `sa`), and
-  `subject.id` must be the service account's **UUID**, not its name.
+- **Cause:** `subject.type` must be one of `user`, `group`, or
+  `service_account` (not `sa`), and `subject.id` must be the subject's
+  **UUID**, not its name.
 - **Fix:** `{"scope":"workspace","role":{"name":"…"},"subject":{"type":"service_account","id":"<uuid>"}}`.
 
 ### Service account cannot hold admin/approver
@@ -298,35 +299,62 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 ### A release parks `waiting for a policy gate decision (PolicyCompliant absent)`
 
 - **Symptom:** the AgentRelease sits at `type: Ready, status: "False",
-  reason: PolicyBlocked` and never appears in `wftctl get agents`. This
-  is a checklist, not a hang — the release is waiting for Gate, and Gate
-  needs four things.
+  reason: PolicyBlocked`. It **does** exist — `kubectl -n <ns> get
+  agentrelease <name> -o yaml` shows it in its namespace. It will not
+  show in `wftctl get agents`, which lists releases in **project
+  namespaces only**, so a release in a non-project namespace such as
+  `wp-demo` won't appear there. This is a checklist, not a hang — the
+  release is waiting for Gate, and Gate needs several things.
 - **Cause (any one of):**
-  1. Gate's condition-writer has **no binding**. The chart default
+  1. **The gate chart predates 1.0.3 and ships no
+     ValidatingWebhookConfiguration.** Nothing routes the write to Gate,
+     so Gate never evaluates and `PolicyCompliant` is never stamped.
+     Check `kubectl get validatingwebhookconfigurations
+     weftplane-gate-policy.weftplane.io` — absent means upgrade the gate
+     chart to 1.0.3 (§4.4).
+  2. Gate's condition-writer has **no binding**. The chart default
      (`conditionWriter.clusterScoped=false`, `namespaces=[]`) renders
      the ClusterRole but binds it nowhere, so Gate can never stamp.
-  2. Core is missing its `CORE_GATE_*` staging — in-cluster,
-     `validateGateChannel` hard-errors at startup (`gate TLS material is
-     required in-cluster`) and Core crash-loops, so no decision request
-     ever arrives. If the material is present but mismatched, Gate's log
-     shows `TLS handshake error … bad certificate` instead.
-  3. The artifact cannot be verified: the digest does not exist in the
+  3. Core→Gate advisory eval does **not** stamp anything — the stamp
+     comes from Gate's condition writer driven by admission. If Core is
+     crash-looping on missing `CORE_GATE_*` material
+     (`validateGateChannel` hard-errors at startup: `gate TLS material is
+     required in-cluster`), that is a health problem to fix, but it is
+     not the stamp path. If the material is present but mismatched,
+     Gate's log shows `TLS handshake error … bad certificate` instead.
+  4. The artifact cannot be verified: the digest does not exist in the
      OCI backend Gate pulls from (`roots.ociBackend`), or the signature
      does not verify against `roots.keyringFile`. Signature rules deny
      unevaluated — a placeholder digest parks forever.
 - **Fix:** check in order:
+  - **Policy webhook:** `kubectl get validatingwebhookconfigurations
+    weftplane-gate-policy.weftplane.io -o yaml` — present, with
+    `failurePolicy: Fail` and a non-empty `clientConfig.caBundle`
+    (`kubectl get … -o jsonpath='{.webhooks[0].clientConfig.caBundle}' |
+    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.3.
+  - **Core enforcement-presence probe:** while the probe fails, Core's
+    own AgentRelease-creating API refuses with 503
+    `policy-enforcement-absent` (unless the Operator chart sets
+    `policy.enforced=false`). On a fresh install check
+    `core_policy_admission_present` (ops metric) and the VWC presence
+    above.
   - **Binding:** `kubectl get clusterrolebinding | grep condition-writer`
     — absent means Gate was installed without
     `conditionWriter.clusterScoped=true` (§6.2); `helm upgrade` the
     release to add it.
   - **Gate logs:** `kubectl -n weftplane logs deploy/weftplane-gate |
-    grep -iE 'eval|stamp|tls'` — evaluation activity, no handshake
-    errors.
-  - **Core→Gate mTLS:** the `core-spoke-clients` Secret carries
+    grep -iE 'admission|eval|stamp|tls'` — admission/evaluation activity,
+    no handshake errors.
+  - **Core→Gate mTLS (health):** the `core-spoke-clients` Secret carries
     `CORE_GATE_CLIENT_CERT`/`CORE_GATE_CLIENT_KEY`/`CORE_GATE_CA` and
     Core was rolled after staging (a Secret value change is not a
     pod-spec change); check `kubectl -n weftplane logs
-    deploy/weftplane-core` for the startup error.
+    deploy/weftplane-core` for the startup error. This fixes Core's
+    health, not the stamp path.
+  - **Audit write (<= 1.0.2):** a no-rules allow may be denied with
+    `audit write failed; denying fail-closed (S2.7)` because nil
+    rule/policy IDs hit `NOT NULL text[]` columns; fixed in 1.0.3
+    (canonicalized to empty slices, hash-neutral).
   - **Artifact:** the digest exists in the backend (`crane manifest -i
     <backend-host>/<repository>@<digest>` — crane is an optional
     diagnostic; `-i` because the local backend is plain HTTP; the host
@@ -337,6 +365,27 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     there is no supported way to create one (see the publish limitation
     in [Installation §10](installation.md#10-smoke-checks)), so parking
     is fail-closed by design — not a misconfiguration.
+
+### A create/update is denied by the Gate webhook
+
+- **Symptom:** the API write fails: `admission webhook
+  "policy.weftplane.io" denied the request: policy-pending: denied by
+  baseline: …`.
+- **Cause:** this is fail-closed by design. The message names the
+  failing baseline rule(s). Artifact-bearing releases whose digest has
+  no Registry publish record are expected to be denied on v1.0.x (the
+  publish limitation, [Installation §10](installation.md#10-smoke-checks)).
+  A fresh install with `registry.url` unset denies everything. A Gate
+  outage with `failurePolicy: Fail` denies matched writes.
+- **Fix:** read the rule name in the message. For a missing publish
+  record, use a pinless-inline definition until publish orchestration
+  ships; for an unset `registry.url`, point it at the Registry. If Gate
+  is down, restore it. If you wire admission out-of-band deliberately,
+  install the gate chart with `webhook.enabled=false`. While Core's
+  enforcement-presence probe fails, Core's own AgentRelease-creating API
+  refuses with 503 `policy-enforcement-absent` (unless the Operator chart
+  sets `policy.enforced=false`) — check `core_policy_admission_present`
+  and the VWC presence.
 
 ### Core logs it rejects Gate's serving cert (`policyEnforced=false`)
 
