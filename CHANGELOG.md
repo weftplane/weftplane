@@ -1,3 +1,44 @@
+# weftplane (umbrella) — v1.1.0
+
+Released 2026-12-10. The umbrella chart becomes the supported install: one
+`helm install` deploys the full stack with an embedded PostgreSQL datastore,
+an embedded OCI registry, automatic secret and database bootstrap, and
+Ingress exposure on by default (no NodePorts).
+
+## Added
+
+- Umbrella chart `weftplane` 1.1.0: embedded PostgreSQL StatefulSet
+  (`postgres:17.6-alpine`, PVC 8Gi, Service `weftplane-postgres:5432`) and
+  embedded OCI registry (`registry:2.8.3`, PVC 10Gi, `weftplane-oci:5000`).
+- Ingress on by default for console, core, and gateway; the registry API
+  Ingress is off by default because registry 1.0.2 has no authentication.
+- Bootstrap hooks: pre-install/pre-upgrade secret bootstrap (creates the
+  platform Secrets only when absent and never overwrites); post-install/
+  post-upgrade database bootstrap (database `weftplane`, `wp_*` roles and
+  schemas, per-component DSN Secrets, registry migrations); Gate VWC
+  caBundle reconciler on post-install, pre-upgrade, post-upgrade, and
+  post-rollback.
+- Vendored Studio chart 1.0.1 (disabled by default; enabling requires the
+  first-run admin credential).
+
+## Fixed
+
+- Documentation aligned with chart 1.1.0, including corrected external-DB
+  TLS guidance, the manual caBundle patch, resource limits, port labels,
+  provider-egress semantics, and the published site's code-block rendering.
+
+## Notes
+
+- Component set: core 1.0.5, gate 1.0.4, gateway 1.0.1, lens 1.0.1,
+  registry 1.0.2, console 1.0.5, fleet 1.0.2, operator 1.0.2, studio 1.0.1
+  (vendored), agent 1.0.2, wftctl 1.0.2.
+- Protocol pins: kagent v1.0.1, A2A v0.3.0, usage-v1, c10-v1; REST APIs
+  stable at `/v1`; `agents.weftplane.io` CRDs `v1alpha1`.
+- Do not add `--wait` to a first install: Helm would wait for workloads
+  whose DSN Secrets are created by the post-install hook.
+
+---
+
 # weftplane (umbrella) — v1.0.1
 
 Released 2026-12-05. All ten public components re-cut at v1.0.1 following

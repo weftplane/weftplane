@@ -13,3 +13,8 @@ nav:
   - Architecture: architecture.md
   - Design Records:
       - Platform design record: design/design-platform.md
+
+markdown_extensions:
+  - toc
+  - tables
+  - pymdownx.superfences

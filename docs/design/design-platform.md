@@ -1,6 +1,6 @@
 # Weftplane — Platform Design (Umbrella)
 
-> **Internal design record, retained for reference.** The maintained public overview is [Architecture](../architecture.md). This document is the normative cross-component design record — component boundaries, state-store ownership, the interface contract index (§9), and the decision log (§13) — kept for contributors.
+> **Internal design record, retained for reference.** The maintained public overview is [Architecture](../architecture.md). This document is the normative cross-component design record — component boundaries, state-store ownership, the interface contract index (§9), and the decision log (§12) — kept for contributors.
 
 ## 1. Purpose
 
@@ -14,7 +14,7 @@ This document is the umbrella specification. It fixes the decisions that every c
 - the interface contract index (which document owns which contract),
 - deployment topologies and SLOs.
 
-Anything not fixed here is deferred to the component design records (see §9 for their locations), which must conform to this document or amend it explicitly via the decision log (§13).
+Anything not fixed here is deferred to the component design records (see §9 for their locations), which must conform to this document or amend it explicitly via the decision log (§12).
 
 ## 2. Goals and Non-Goals
 
@@ -246,7 +246,7 @@ Each decision is summarized here with rationale; the authoritative detail lives 
 - **Workloads (agents):** bound Kubernetes service-account tokens projected into pods; exchanged at Gateway for short-lived scoped tokens. Cross-cluster Weft Agent authenticates with a per-cluster bootstrap token and an auto-renewed client certificate (credential lifecycle in §D10; registration protocol in the [Fleet design record](https://github.com/weftplane/weftplane-fleet/blob/main/docs/design-fleet.md)).
 - **Gateway-issued token invariants**. Gateway-issued scoped tokens are ≤ 15 minutes, signed ES256 by the Gateway with JWKS published internally (keys rotated via `kid`), bound to a single agent lease and audience, and invalid on lease removal.
 - **Authorization model:** platform RBAC in Postgres (`iam` schema): `User/Group/ServiceAccount → RoleBinding (role, scope=workspace|project|resource)`. Roles: `admin`, `publisher`, `deployer`, `approver`, `viewer`, `auditor` (read-only on audit log, Gate decisions, and verification reports; no publish/deploy/approve rights), plus custom roles. Kubernetes RBAC governs CRD access directly (Operator users); the two layers are bridged, not merged — Gate evaluates both for platform actions on CRDs (webhook).
-- **Deny-by-default RBAC bridge**. The bridge is deny-by-default: at Gate admission, Kubernetes-authenticated principals are mapped to platform identities via a Core-owned mapping table; unmapped principals are denied unless the policy set explicitly marks the action `anonymous-allowed` (intended only for standalone Operator installs — see the standalone-Operator trade-off in §13). Platform roles never grant Kubernetes RBAC and vice versa. Mapping changes are audited.
+- **Deny-by-default RBAC bridge**. The bridge is deny-by-default: at Gate admission, Kubernetes-authenticated principals are mapped to platform identities via a Core-owned mapping table; unmapped principals are denied unless the policy set explicitly marks the action `anonymous-allowed` (intended only for standalone Operator installs — see the standalone-Operator trade-off in §12). Platform roles never grant Kubernetes RBAC and vice versa. Mapping changes are audited.
 - **Service-account lifecycle**. Service accounts use the client-credentials grant with workspace-scoped roles and mandatory expiry. The `approver` and `admin` roles are human-only — service accounts cannot hold them, so every approval traces to a person.
 - Multi-tenancy: Workspace → Projects → Resources. Namespaces per project in each cluster: `wp-{workspace}-{project}` with a uniqueness-guaranteeing hash suffix (scheme below). Quotas per workspace enforced by Core; admission-level enforcement by Gate. A `platform` RoleBinding scope exists for bootstrap administration — workspace creation cannot be bootstrapped from within a workspace. The `platform` scope requires `workspace_id` to be NULL exactly when the scope is `platform`, enforced as a schema CHECK constraint.
 - **Namespace naming uniqueness**. Namespace names are `wp-` + sanitized(workspace) + `-` + sanitized(project) + `-` + first 8 hex chars of a stable hash of `(workspace, project)`, truncated to 63 characters, guaranteeing uniqueness.
@@ -433,7 +433,7 @@ Private OCI registry mirror; cosign verification offline (Fulcio roots bundled);
 | Lens ingest lag | p95 < 10 s |
 | Durability | Audit log: zero loss (write-ahead + hash chain); catalog: PITR backups, RPO 15 min, RTO 1 h |
 
-## 13. Decision Log
+## 12. Decision Log
 
 | Decision | Rationale | Alternatives considered |
 |---|---|---|
@@ -452,7 +452,7 @@ Private OCI registry mirror; cosign verification offline (Fulcio roots bundled);
 | Console/CLI never touch Kubernetes directly | Centralized authz, audit, and multi-cluster abstraction | Direct kubeconfig usage (allowed in `wftctl dev` local mode and for cluster bootstrap via `wftctl cluster register`, §D10) |
 | Operator installable standalone | Adoption wedge for kagent users; simplifies testing. Standalone Operator installs run without Gate: policy evaluation, signature enforcement, and audit are absent. This is an explicit trade-off; the Helm value `gate.enforced=false` must be set deliberately and prints a security warning at install. | Core-mandatory coupling |
 
-## 14. Risks and Open Questions
+## 13. Risks and Open Questions
 
 **Risks**
 
