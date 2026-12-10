@@ -168,8 +168,9 @@ helm install weftplane oci://ghcr.io/weftplane/weftplane \
   database lives in a namespace the Gateway's NetworkPolicy must reach, set
   `gateway.postgres.networkNamespace`.
 - The hook still writes the per-component DSN Secrets, using the external
-  host with `sslmode=disable`. For a TLS-required external database,
-  pre-create those DSN Secrets with the `sslmode` you need — existing
+  host with `sslmode` from `externalDatabase.sslmode` (default `require`).
+  Set it to `disable` only for a plaintext database; for `verify-full` (or
+  any DSN the hook cannot build), pre-create those DSN Secrets — existing
   Secrets are never overwritten.
 
 The [Appendix: Datastore and backend reference](appendix-datastore.md)

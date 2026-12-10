@@ -13,9 +13,9 @@ published charts. For the linear, copy-pasteable walkthrough, see
 Policy references:
 
 - **Compatibility** — the supported Kubernetes window is N-2 minor
-  versions (currently 1.33–1.35); the per-release component matrix and
-  protocol pins are published in each release's notes (see e.g. the
-  [v1.0.1 release](https://github.com/weftplane/weftplane/releases/tag/v1.0.1)).
+  versions (currently 1.33–1.35); the component set and protocol pins for
+  this release are listed in [Installation §1.1](installation.md#11-component-versions-current-release-set)
+  and in the [v1.1.0 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.1.0).
 - **Deprecation** — deprecations get at least two minor releases of
   notice; breaking changes require a major version (§D13 of the
   [platform design record](design/design-platform.md)). REST APIs are
@@ -80,8 +80,8 @@ Plan firewall and NetworkPolicy rules around these (all chart-verified):
 | Core | 8081 | Public REST API, `/healthz`, `/readyz` |
 | Core | 9443 | Internal mTLS listener for platform services **+ the agent hub (Weft Agents connect here)** |
 | Registry | 8080 | HTTP API (TLS when `tls.secretRef` is set) |
-| Gate | 8081 | Ops API (approvals, audit, policy) |
-| Gate | 9443 | Admission webhook + eval/audit mTLS surface |
+| Gate | 8081 | Ops (`/healthz`, `/readyz`) |
+| Gate | 9443 | Admission webhook + eval/approval/policy API + decision/audit reads (TLS; mTLS with a client CA) |
 | Gateway | 8443 | Agent-facing (token-auth; plaintext in-cluster by default — set `gateway.agentTls.secretName` to serve TLS) |
 | Gateway | 9443 | Internal mTLS — **mTLS-only: the pod fails fast unless the full `internalTls` trio is configured** |
 | Gateway | 8081 | Ops |
@@ -142,7 +142,7 @@ restrict them at the edge.
 - **Sizing baseline** (single-cluster topology, from the platform design
   doc): control-plane services idle around ≤ 4 vCPU / 8 GiB combined;
   Postgres 2 vCPU / 8 GiB. The embedded datastore adds its own requests
-  (Postgres 100m/256Mi → 1 CPU/1Gi; registry 50m/64Mi → 500m/512Mi).
+  (Postgres 100m/256Mi → 1 CPU/1Gi; registry 50m/64Mi → 1 CPU/512Mi).
   Telemetry is the dominant load at scale. Chart resource defaults are
   listed in §4.5.
 
@@ -196,12 +196,14 @@ that admin. The Gateway composes its own DSN, so also point
 `gateway.postgres.host` (and `gateway.postgres.database` if not
 `weftplane`) at the same instance.
 
-The DB-bootstrap hook writes DSNs with `sslmode=disable`. For a managed
-database that requires TLS, pre-create the DSN Secrets with your TLS DSNs
-before install; the hook creates only absent Secrets and reuses the
-passwords it finds. See
-[the datastore appendix](appendix-datastore.md) for the TLS DSN guidance and
-the full contract.
+The DB-bootstrap hook writes DSNs with `externalDatabase.sslmode` (default
+`require`, which encrypts but does not verify the server certificate). For a
+managed database that requires `verify-full` (certificate-chain
+verification), pre-create the DSN Secrets with your TLS DSNs before install;
+the hook creates only absent Secrets and reuses the passwords it finds;
+those passwords must be URL-safe because the hook does not percent-decode
+them. See [the datastore appendix](appendix-datastore.md) for the TLS DSN
+guidance and the full contract.
 
 **OCI backend.** Set `ociRegistry.enabled=false` and point the Registry
 component at an external OCI-compliant registry:
@@ -634,7 +636,7 @@ Several values depend on the namespace — see §4.3.
 | Console | 50m / 64Mi | (memory) 256Mi |
 | Studio | 100m / 128Mi | 500m / 256Mi |
 | Postgres (embedded) | 100m / 256Mi | 1 / 1Gi |
-| OCI registry (embedded) | 50m / 64Mi | 500m / 512Mi |
+| OCI registry (embedded) | 50m / 64Mi | 1 / 512Mi |
 
 ### 4.6 External database and OCI backend
 
@@ -782,8 +784,12 @@ Verified defaults for the rate-limit table (override per environment):
 
 Other runtime knobs: `gateway.features` (`mcpProxy`, `a2a`, `directPath`),
 `gateway.bodyCaptureDefault` (default `false` — request/response body
-capture is opt-in per route), and `gateway.providerEgress` (the egress
-allowlist, defaulting to the major model-provider API hosts). Provider keys
+capture is opt-in per route), and `gateway.providerEgress` — an informational
+list of the intended provider endpoints (defaults `api.anthropic.com:443`
+and `api.openai.com:443`), **not** an enforcement allowlist: when non-empty
+the Gateway NetworkPolicy allows **any** destination on `:443` (see
+[§5.5](#55-network-policies) and
+[Configuration §5](configuration.md#5-gateway-runtime)). Provider keys
 themselves are the Secrets in §3.7 — the chart carries none.
 
 ### 5.5 Network policies

@@ -52,7 +52,7 @@ https://github.com/user-attachments/assets/db625b6a-77eb-4c13-b98a-dac49a0a97f2
 | [weftplane-lens](https://github.com/weftplane/weftplane-lens) | Observability & cost — OTel ingest, token/cost metering, eval scorecards, query API |
 | [weftplane-console](https://github.com/weftplane/weftplane-console) | Management web UI — catalog, deployment dashboard, policy editor, approvals inbox, cost dashboards |
 
-Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs, grading) — is public: [weftplane-studio](https://github.com/weftplane/weftplane-studio) (v1.0.0).
+Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs, grading) — is public: [weftplane-studio](https://github.com/weftplane/weftplane-studio) (chart 1.0.1; image v1.0.0).
 
 ## Installation
 
@@ -60,7 +60,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ### Prerequisites
 
-- **Kubernetes 1.33–1.35** — the supported N-2 window; charts declare no `kubeVersion` constraint, but other versions are not validated. The per-release component matrix and protocol pins ship in each release's notes (see the [v1.0.1 release](https://github.com/weftplane/weftplane/releases/tag/v1.0.1)).
+- **Kubernetes 1.33–1.35** — the supported N-2 window; charts declare no `kubeVersion` constraint, but other versions are not validated. The authoritative pinned component set for this release is [`chart/weftplane/Chart.yaml`](chart/weftplane/Chart.yaml); the per-component matrix is [Installation §1.1](docs/installation.md#11-component-versions-current-release-set), and release-level notes are on the [v1.1.0 release page](https://github.com/weftplane/weftplane/releases/tag/v1.1.0).
 - **Helm 3.8+** (OCI registry support).
 - **An ingress controller reachable from the cluster** (nginx, AWS ALB, istio, …) — Ingress is on by default; with no controller install with `ingress.enabled=false` and port-forward instead.
 - **A default StorageClass** for the embedded datastore PVCs (Postgres 8Gi, OCI registry 10Gi), unless you pin `postgresql.persistence.storageClassName` / `ociRegistry.persistence.storageClassName`.
@@ -208,7 +208,7 @@ There is no dedicated offline-bundle tooling published in the current release �
 - [CONTRIBUTING.md](CONTRIBUTING.md) — trunk-based development; Conventional Commits subjects and DCO sign-offs are enforced by CI.
 - [MAINTAINERS.md](MAINTAINERS.md) and [GOVERNANCE.md](GOVERNANCE.md) — the maintainer team and the lead-maintainer governance model.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
-- **Compatibility policy** — supported Kubernetes window (N-2), upstream pins (kagent v1.0.1, A2A v0.3.0, usage-v1, c10-v1), and API stability per release; published in each release's notes (§D13 of the [design record](docs/design/design-platform.md)).
+- **Compatibility policy** — supported Kubernetes window (N-2), upstream pins (kagent v1.0.1, A2A v0.3.0, usage-v1, c10-v1), and API stability per release; published in the release notes for this release (§D13 of the [design record](docs/design/design-platform.md)).
 - **Deprecation policy** — REST APIs stable at `/v1`; CRD fields never removed or repurposed within a version; deprecations get at least two minor releases of notice (§D13 of the [design record](docs/design/design-platform.md)).
 
 ## Status

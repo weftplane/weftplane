@@ -115,7 +115,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   `CA=$(kubectl -n weftplane-system get secret gate-serving-tls -o
   jsonpath='{.data.ca\.crt}')` then
   `kubectl patch validatingwebhookconfiguration
-  weftplane-gate-policy.weftplane.io --type=json -p="[{\"op\":\"replace\",
+  weftplane-gate-policy.weftplane.io --type=json -p="[{\"op\":\"add\",
   \"path\":\"/webhooks/0/clientConfig/caBundle\",\"value\":\"$CA\"}]"`.
 
 ### First install times out with `Progress deadline exceeded` (`--wait`)
@@ -150,7 +150,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   `CA=$(kubectl -n weftplane-system get secret gate-serving-tls -o
   jsonpath='{.data.ca\.crt}')` and
   `kubectl patch validatingwebhookconfiguration
-  weftplane-gate-policy.weftplane.io --type=json -p="[{\"op\":\"replace\",
+  weftplane-gate-policy.weftplane.io --type=json -p="[{\"op\":\"add\",
   \"path\":\"/webhooks/0/clientConfig/caBundle\",\"value\":\"$CA\"}]"`.
 
 ### Hook images fail to pull (`alpine/k8s`, `alpine/openssl`, `postgres`, `registry`)
@@ -355,7 +355,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 | Symptom | Cause |
 |---|---|
 | Fleet render fails | `replicaCount > 1` without `leaderElection.enabled=true` — and even that combination is unsupported (leader election is not implemented) |
-| Agent render fails | `hub.endpoint` missing, `cluster.name` missing, or the egress CIDRs missing while `networkPolicy.allowAnyEgress=false` |
+| Agent render fails | `hub.endpoint` missing, or the egress CIDRs missing while `networkPolicy.allowAnyEgress=false` |
 | Operator render fails | `watchNamespaces` set without the release namespace; an adapter enabled without digest-pinned images; `workloadCommand` empty |
 | Gateway render fails | `gate.clientCertSecret`/`gate.caSecret` missing while `gate.url` is set; `postgres.credentialsSecret` missing while `postgres.host` is set; `leaseKeys.secretName` without `clusterName` |
 | Lens render fails | Neither `database.url` nor `database.urlSecret`; `queryTokens`/`cursorKey` inconsistent |
@@ -989,14 +989,18 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Symptom:** components fail to connect to a managed Postgres with
   `no pg_hba.conf entry … no encryption` or an SSL-required error, even
   though the admin bootstrap succeeded.
-- **Cause:** the DB-bootstrap hook writes per-component DSNs with
-  `sslmode=disable`. A managed instance that requires TLS rejects them.
-- **Fix:** pre-create the DSN Secrets **before** install with TLS-bearing
-  DSNs (`sslmode=require`, or `verify-full` plus a mounted CA). The hook
-  creates only absent Secrets and reuses the passwords it finds. Also
-  point `gateway.postgres.host` at the managed host — otherwise the
-  Gateway tries the non-existent embedded `weftplane-postgres`. See
-  [the datastore appendix](appendix-datastore.md).
+- **Cause:** the DB-bootstrap hook writes external per-component DSNs with
+  `externalDatabase.sslmode` (default `require`, which encrypts but does not
+  verify the server certificate). A managed instance that requires
+  `verify-full` (certificate-chain verification) — or that the hook was
+  pointed at with the wrong mode — rejects them.
+- **Fix:** set `externalDatabase.sslmode` to the mode the instance requires,
+  or pre-create the DSN Secrets **before** install with TLS-bearing DSNs
+  (`verify-full` plus a mounted CA). The hook creates only absent Secrets
+  and reuses the passwords it finds; pre-created passwords must be URL-safe
+  because the hook does not percent-decode them. Also point `gateway.postgres.host` at
+  the managed host — otherwise the Gateway tries the non-existent embedded
+  `weftplane-postgres`. See [the datastore appendix](appendix-datastore.md).
 
 ### OCI backend auth fails with 401 despite correct-looking credentials
 

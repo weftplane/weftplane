@@ -138,7 +138,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | **Lens** | [weftplane-lens](https://github.com/weftplane/weftplane-lens) | OTel/usage ingestion, token/cost store, query API | OTel semantic conventions for agents, Lens query API |
 | **Console** | [weftplane-console](https://github.com/weftplane/weftplane-console) | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
 | **CLI** | [weftplane-cli](https://github.com/weftplane/weftplane-cli) | `wftctl` binary; full platform surface; CI-friendly | CLI command contract |
-| **Studio** | private | Agent composition, eval harness, test runs via Gateway sandboxes | Not publicly released |
+| **Studio** | [weftplane-studio](https://github.com/weftplane/weftplane-studio) (public) | Agent composition, eval harness, test runs via Gateway sandboxes | Chart vendored in the umbrella (1.0.1 — package not yet on GHCR); image v1.0.0 |
 | **Umbrella** | [weftplane](https://github.com/weftplane/weftplane) | Brand, docs site, umbrella Helm chart (the supported one-command install), community files, release orchestration | Install experience |
 
 ## Request paths
