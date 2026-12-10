@@ -139,7 +139,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | **Console** | [weftplane-console](https://github.com/weftplane/weftplane-console) | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
 | **CLI** | [weftplane-cli](https://github.com/weftplane/weftplane-cli) | `wftctl` binary; full platform surface; CI-friendly | CLI command contract |
 | **Studio** | private | Agent composition, eval harness, test runs via Gateway sandboxes | Not publicly released |
-| **Umbrella** | [weftplane](https://github.com/weftplane/weftplane) | Brand, docs site, umbrella Helm chart (skeleton), community files, release orchestration | Install experience |
+| **Umbrella** | [weftplane](https://github.com/weftplane/weftplane) | Brand, docs site, umbrella Helm chart (the supported one-command install), community files, release orchestration | Install experience |
 
 ## Request paths
 

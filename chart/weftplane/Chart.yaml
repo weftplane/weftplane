@@ -1,6 +1,59 @@
 apiVersion: v2
 name: weftplane
-description: Umbrella chart for the Weftplane platform (skeleton — installs nothing yet).
+description: Umbrella chart for the Weftplane platform — installs the full stack with sane defaults.
 type: application
-version: 1.0.1
-appVersion: 1.0.1
+version: 1.1.0
+appVersion: 1.1.0
+
+dependencies:
+  # Each dependency is aliased to its short component key so that the values
+  # documented in SPEC §2 (core:, gate:, gateway:, lens:, …) pass through to
+  # the subchart — Helm scopes subchart values by dependency name/alias, not by
+  # the bare component word. The condition paths are unchanged.
+  - name: weftplane-core
+    alias: core
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.5
+    condition: core.enabled
+  - name: weftplane-gate
+    alias: gate
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.4
+    condition: gate.enabled
+  - name: weftplane-gateway
+    alias: gateway
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.1
+    condition: gateway.enabled
+  - name: weftplane-lens
+    alias: lens
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.1
+    condition: lens.enabled
+  - name: weftplane-registry
+    alias: registry
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.2
+    condition: registry.enabled
+  - name: weftplane-console
+    alias: console
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.5
+    condition: console.enabled
+  - name: weftplane-fleet
+    alias: fleet
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.2
+    condition: fleet.enabled
+  - name: weftplane-operator
+    alias: operator
+    repository: oci://ghcr.io/weftplane
+    version: 1.0.2
+    condition: operator.enabled
+  # Studio is not published to GHCR yet (package grant pending); it is vendored
+  # verbatim under charts/weftplane-studio from the studio repo tag v1.0.1.
+  - name: weftplane-studio
+    alias: studio
+    repository: ""
+    version: 1.0.1
+    condition: studio.enabled

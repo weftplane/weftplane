@@ -24,7 +24,7 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 
 https://github.com/user-attachments/assets/4cf125f6-fae6-4595-8102-7b546264711d
 
-**Installation** — charts pulled from GHCR, ten releases deployed, NodePorts probed green.
+**Installation** — charts pulled from GHCR, ten releases deployed (the pre-umbrella per-component install).
 
 https://github.com/user-attachments/assets/22633f50-a1da-450a-a78b-b47ea9609771
 
@@ -56,102 +56,150 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ## Installation
 
-**Status: v1.0.1 (released 2026-12-05).** The per-component Helm charts are the supported install path. The [umbrella chart](chart/weftplane/) in this repo is a skeleton by design — it declares no dependencies and installs no resources.
+**Status: v1.1.0 — one-command umbrella install.** The [umbrella chart](chart/weftplane/) installs the whole platform — the eight OCI component charts, the vendored Studio chart, an embedded PostgreSQL datastore, an embedded OCI registry, and Ingress — in a single Helm release. The per-component charts remain published for advanced/BYO installs.
 
 ### Prerequisites
 
 - **Kubernetes 1.33–1.35** — the supported N-2 window; charts declare no `kubeVersion` constraint, but other versions are not validated. The per-release component matrix and protocol pins ship in each release's notes (see the [v1.0.1 release](https://github.com/weftplane/weftplane/releases/tag/v1.0.1)).
 - **Helm 3.8+** (OCI registry support).
-- **Postgres 14+** reachable from the cluster — Core, Registry, Gate, Lens, and the Gateway each take a DSN (the Gateway's is for its durable usage outbox).
-- **Access to `ghcr.io/weftplane`** — charts and images are published to GHCR and pull anonymously (the org is public). `helm registry login` and image-pull credentials are only needed for private mirrors (note: the core, registry, gate, gateway, lens, and operator charts accept an `imagePullSecrets` value; fleet, agent, and console do not).
+- **An ingress controller reachable from the cluster** (nginx, AWS ALB, istio, …) — Ingress is on by default; with no controller install with `ingress.enabled=false` and port-forward instead.
+- **A default StorageClass** for the embedded datastore PVCs (Postgres 8Gi, OCI registry 10Gi), unless you pin `postgresql.persistence.storageClassName` / `ociRegistry.persistence.storageClassName`.
+- **Access to `ghcr.io/weftplane`** — charts and images are published to GHCR and pull anonymously (the org is public). `helm registry login` and image-pull credentials are only needed for private mirrors (note: the core, registry, gate, gateway, lens, operator, and studio charts accept an `imagePullSecrets` value; fleet, console, and agent do not).
 - **An OIDC issuer** (recommended, not required) — without one, bootstrap-token and API-token auth still work.
 
 ### Installing `wftctl`
 
-`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.1 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.1): download the archive for your platform (`wftctl_1.0.1_Darwin_arm64.tar.gz`, `wftctl_1.0.1_Darwin_x86_64.tar.gz`, `wftctl_1.0.1_Linux_arm64.tar.gz`, `wftctl_1.0.1_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.1`. `wftctl version` must print `1.0.1` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
+`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2): download the archive for your platform (`wftctl_1.0.2_Darwin_arm64.tar.gz`, `wftctl_1.0.2_Darwin_x86_64.tar.gz`, `wftctl_1.0.2_Linux_arm64.tar.gz`, `wftctl_1.0.2_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.2`. `wftctl version` must print `1.0.2` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
 
 ### Tag semantics — read this first
 
 Charts and images live in the same GHCR org but in **different tag spaces**:
 
-- **Charts use bare semver:** `--version 1.0.1` (all ten chart package names are the full repository names — the Console chart is `weftplane-console`).
-- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.1` (plus `:latest`). Never pull an image at bare `1.0.1` — that tag belongs to the chart. One naming exception: the Console **image** package is bare `console`.
+- **Charts use bare semver:** `--version 1.1.0` for the umbrella (`weftplane`); the component chart packages are their full repository names (`weftplane-core`, `weftplane-registry`, …, `weftplane-console`). The umbrella's `Chart.lock` pins the component chart versions it composes.
+- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v<version>` (plus `:latest`). Never pull an image at a bare semver — that tag belongs to the chart. Two naming exceptions: the Console **image** package is bare `console`, and Studio chart 1.0.1 defaults to image tag `v1.0.0`.
 
 All component images are multi-arch (linux/amd64 + linux/arm64).
 
-### Install order
-
-Install the component charts in dependency order — **Registry → Gate → Operator (CRDs first) → Core → Fleet → Agent (workload clusters) → Lens → Gateway → Console** — with the full story in the [Installation guide](https://weftplane.github.io/weftplane/installation/) and full `--set` value lists in [docs/administration.md §4](docs/administration.md).
-
-Charts do **not** create most secrets — they reference pre-provisioned ones; private key material is never chart-rendered (the [secret matrix](docs/administration.md) lists every Secret, its keys, and its consumer). A condensed smoke profile:
+### One-command install
 
 ```sh
-kind create cluster --name weftplane && kubectl create namespace weftplane
-
-# Registry — runs on in-memory seams until a Postgres DSN / OCI backend is set.
-helm install registry oci://ghcr.io/weftplane/weftplane-registry --version 1.0.1 -n weftplane
-
-# Operator — ships the 9 agents.weftplane.io CRDs; point it at Gate.
-helm install operator oci://ghcr.io/weftplane/weftplane-operator --version 1.0.1 -n weftplane \
-  --set policy.source=gate
-
-# Core — config.registryURL is REQUIRED in-cluster (fails fast without it);
-# config.gateURL must be Gate's admission :9443, not its ops :8081.
-helm install core oci://ghcr.io/weftplane/weftplane-core --version 1.0.1 -n weftplane \
-  --set config.registryURL=http://weftplane-registry.weftplane.svc.cluster.local:8080 \
-  --set config.gateURL=https://weftplane-gate.weftplane.svc.cluster.local:9443 \
-  --set config.fleetURL=https://weftplane-fleet.weftplane.svc.cluster.local:9443 \
-  --set tls.existingSecret=core-tls
+helm install weftplane oci://ghcr.io/weftplane/weftplane \
+  --version 1.1.0 -n weftplane-system --create-namespace
 ```
 
-Fleet, Agent, Lens, Gateway, and Console each carry required values (TLS secrets, CIDRs, DSNs, ingest tokens) — do not skip their entries in the installation guide. For example, the Agent chart fails to render without `hub.endpoint` (Core's agent hub, `<core-host>:9443`), `cluster.name`, and its two egress CIDRs, and its bootstrap Secret must exist **before** install (§ below).
+Helm runs the pre-install `weftplane-secret-bootstrap` hook — which generates
+the platform CA, every serving/client certificate, the ES256 signing keys and
+the random tokens, creating each Secret **only when absent** — applies the
+release, then runs the post-install `weftplane-db-bootstrap` hook, which
+creates the database `weftplane`, the `wp_*` roles, schemas, extensions, the
+per-component DSN Secrets and the Registry migrations. **You pre-create no
+database, roles, schemas, or secrets on the default path.** Do not add
+`--wait`: Helm would wait for workloads that mount the post-install-created
+DSN Secrets, so the wait times out before those hooks run (see
+[Troubleshooting](docs/troubleshooting.md)).
+
+What the release installs: core, gate, gateway, lens, registry, console,
+fleet, operator, an embedded PostgreSQL StatefulSet (`weftplane-postgres:5432`)
+and an embedded OCI registry (`weftplane-oci:5000`), plus one Ingress per
+public component — `console`, `core`, and `gateway` under `ingress.domain`
+(default `weftplane.local`), plus `studio` when enabled. The registry Ingress
+is off by default because the Registry API is unauthenticated; enable it with
+`--set ingress.services.registry.enabled=true`. Every Service is `ClusterIP`;
+no NodePort is created. Studio is disabled by default (its service-principal
+credential needs the first-run admin).
+
+```sh
+# Verify
+kubectl -n weftplane-system get pods            # all Running/Ready
+kubectl -n weftplane-system get jobs            # empty on success; a failed hook Job remains
+kubectl -n weftplane-system get svc             # ClusterIP only
+kubectl -n weftplane-system get ingress         # console/core/gateway (+studio when enabled)
+kubectl get crds | grep -c agents.weftplane.io  # 9
+```
+
+**Ingress controllers.** `ingress.className` defaults to `nginx`. Set it to
+your controller's class name, or to `""` to defer to the cluster's default
+IngressClass (only works when the controller marks its IngressClass as
+default; ingress-nginx from plain manifests does not). Presets exist for nginx
+(registry body size, gateway timeouts, Studio HTTPS) and AWS ALB
+(`target-type: ip`, scheme, idle timeout, backend protocol); istio and other
+controllers take your own annotations. The Gateway
+and Studio NetworkPolicies are supplemented by an additive policy so the
+ingress controller or cloud LB can reach their public ports. EKS: use an
+EBS-backed StorageClass and an ACM certificate; AKS: nginx or the managed
+webapprouting add-on plus an Azure Disk class.
+
+**Overrides.** Disable any component with `<key>.enabled=false` (`core`,
+`gate`, `gateway`, `lens`, `registry`, `console`, `fleet`, `operator`,
+`studio`, `postgresql`, `ociRegistry`, `bootstrap`, `ingress`). To use a
+managed Postgres instead of the embedded StatefulSet, set
+`postgresql.enabled=false`, `externalDatabase.enabled=true`,
+`externalDatabase.host=<host>`, `externalDatabase.adminSecret=<admin-secret>`
+and `gateway.postgres.host=<host>`; to use an external OCI backend, set
+`ociRegistry.enabled=false` and `registry.backend.url` (+
+`registry.backend.existingSecret` if authenticated). The full value surface
+is in the [Installation guide](https://weftplane.github.io/weftplane/installation/);
+the per-component values pass through under their top-level keys.
 
 ### First-run admin
 
 On a fresh install, **Core mints a single-use, 24-hour admin token** (`wfp_boot_` prefix, 256-bit, stored hash-only) and writes the plaintext only to the `weftplane-core-bootstrap` Secret in its own namespace — never to logs or events:
 
 ```sh
-kubectl -n weftplane get secret weftplane-core-bootstrap \
+kubectl -n weftplane-system get secret weftplane-core-bootstrap \
   -o jsonpath='{.data.token}' | base64 -d   # single use, 24h TTL
 wftctl login --bootstrap-token               # token is read at the no-echo prompt
                                              # (or: wftctl login --bootstrap-token < token.txt)
                                              # then create real users/service accounts
 ```
 
-GitOps alternative: stage your own token in a Secret and point Core's chart at it via `bootstrap.existingSecret` — same single-use burn semantics.
+The Console's **Session pickup** form accepts the same token. The token is
+single-use — pick one redemption path. The bootstrap session is
+platform-admin scoped but a fresh install has **no workspace yet**: create the
+first workspace, project, and role bindings after redemption (the CLI
+checklist prints the commands).
+
+GitOps alternative: stage your own token in a Secret and point Core's chart at it via `core.bootstrap.existingSecret` — same single-use burn semantics.
+
+Before agent CRs are admitted, map the Kubernetes principal (`system:admin`,
+`kubernetes-admin`, `kind-kind`, …) to a Core **user** in
+`iam.k8s_identity_mappings`; an unmapped write is denied fail-closed with
+`gate.baseline.identity-mapped`. v1.0.x has no REST endpoint for mappings —
+the SQL recipe and cautions are in [Installation §9](https://weftplane.github.io/weftplane/installation/#map-kubernetes-identities-required-before-agent-crs-are-admitted).
 
 ### Smoke checks
 
 ```sh
 kubectl get crds | grep agents.weftplane.io   # 9 kinds present (incl. mcpartifacts, sandboxruns)
-kubectl -n weftplane get pods                 # all Running/Ready
-wftctl version                                # 1.0.1, contract c10-v1
+kubectl -n weftplane-system get pods          # all Running/Ready
+wftctl version                                # 1.0.2, contract c10-v1
 wftctl login && wftctl whoami
 wftctl search agent <query>                   # catalog search via Core's registry proxy
 ```
 
-Then apply a minimal `AgentDefinition` + `AgentRelease`: the Operator renders it, Gate stamps `PolicyCompliant`, and `wftctl get agents` shows the release (there is no `wftctl get releases`). Finish with a liveness check: `kubectl -n weftplane port-forward svc/weftplane-core 8081:8081`, then `curl localhost:8081/healthz` and `/readyz`.
+Finish with a liveness check: `kubectl -n weftplane-system port-forward svc/weftplane-core 8081:8081`, then `curl localhost:8081/healthz` and `/readyz` (`checks.policyEnforced=true`). To prove the control loop, load the demo allow policy pack and apply a **pinless-inline** `AgentDefinition` (no artifact reference); Gate stamps `PolicyCompliant=True` on its status. Artifact-bearing `AgentRelease`s cannot reach `PolicyCompliant` on v1.0.x because artifact publish orchestration is not implemented — plan rollouts around pinless-inline definitions. The manifests and expected denial messages are in [Installation §10](https://weftplane.github.io/weftplane/installation/#10-smoke-checks).
 
 ## Air-gapped and offline installs
 
 Weftplane ships as standard OCI artifacts — charts and multi-arch images in GHCR — so an offline install uses the same artifacts through a mirror rather than a separate distribution:
 
-1. **Mirror the artifacts.** Copy the component charts and images from `ghcr.io/weftplane` into your private registry with your standard OCI tooling. The design doc's air-gapped scenario ([docs/design/design-platform.md §10 S6](docs/design/design-platform.md)) assumes a private OCI registry mirror as the substrate.
-2. **Redirect the installs.** Point Helm at the mirror for chart pulls (`helm registry login <mirror>`, then `helm install … oci://<mirror>/weftplane-<component> --version 1.0.1`), and set each chart's image repository/registry values (or a mirrored-registry imagePullSecret) so rendered pods pull from the mirror. Note the charts' image-pull-credential support differs: core, registry, gate, gateway, lens, and operator accept an `imagePullSecrets` value; fleet, agent, and console do not — deliver node-level credentials or serve those images from the mirror ([docs/administration.md §2](docs/administration.md)).
-3. **Pre-provision the secrets.** Charts never render private key material — DSNs, signing keys, TLS bundles, and provider keys are all supplied as pre-provisioned Secrets ([docs/administration.md §3](docs/administration.md)). Build them in the target namespace before install.
-4. **Distribute PKI out-of-band.** mTLS serving certs, client-CA bundles, and the agent's platform-CA ConfigMap (`weftplane-platform-ca`, key `ca.crt` — the agent refuses to boot TLS without it) are minted and distributed with your normal PKI process ([docs/administration.md §5.1, §6.3](docs/administration.md)).
-5. **Stay egress-free.** The Weft Agent holds one outbound connection to Core's agent hub (in-cluster endpoint in the air-gapped scenario), and the only external egress in the S6 target is the LLM providers themselves.
+1. **Mirror the artifacts.** Copy the umbrella chart and its nine component charts (eight OCI dependencies plus the vendored Studio chart) and the images from `ghcr.io/weftplane` into your private registry with your standard OCI tooling. The design doc's air-gapped scenario ([docs/design/design-platform.md §10 S6](docs/design/design-platform.md)) assumes a private OCI registry mirror as the substrate.
+2. **Mirror the runtime images.** The nine component images, plus `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and `alpine/openssl:3.5.10` (the two hook images). Point Helm at the mirror for chart pulls (`helm registry login <mirror>`, then `helm install … oci://<mirror>/weftplane --version 1.1.0`) and set the image repository values (or a mirrored-registry `imagePullSecrets`) so rendered pods pull from the mirror. Note the charts' image-pull-credential support differs: core, registry, gate, gateway, lens, operator, and studio accept an `imagePullSecrets` value; fleet, console, and agent do not, and the embedded Postgres/OCI and hook pods have no `imagePullSecrets` field — deliver node-level credentials or serve those images from the mirror.
+3. **Secrets are still automatic.** The install hooks create the CA, certs, signing keys, tokens, and DSN Secrets from the mirrored images; you do not pre-provision them on the default path. To reuse a pre-provisioned CA, stage `bootstrap.secretBootstrap.platformCASecret`; to use an external database, pre-create its admin Secret ([Installation](https://weftplane.github.io/weftplane/installation/)).
+4. **Distribute PKI to workload clusters out-of-band.** The agent's platform-CA ConfigMap (`weftplane-platform-ca`, key `ca.crt` — the agent refuses to boot TLS without it) is copied from the management cluster with your normal PKI process ([Installation §8](https://weftplane.github.io/weftplane/installation/#8-cluster-registration-and-the-agent)).
+5. **Stay egress-free.** The Weft Agent holds one outbound connection to Core's agent hub (in-cluster endpoint in the air-gapped scenario), and the only external egress in the S6 target is the LLM providers themselves; mirror `gateway.providerEgress` endpoints if agents must reach model APIs through the mirror.
 
 There is no dedicated offline-bundle tooling published in the current release — the path above is the documented registry-mirror pattern.
 
 ## Documentation
 
-- **[Installation](https://weftplane.github.io/weftplane/installation/)** ([`docs/installation.md`](docs/installation.md)) — the v1.0.1 install story end-to-end: datastores, secrets, per-component charts, cluster registration.
-- **[Administration](https://weftplane.github.io/weftplane/administration/)** ([`docs/administration.md`](docs/administration.md)) — installing, configuring, and operating the platform on any conformant cluster (per-component charts, secrets, day-2 operations). The root-level [`ADMINISTRATION.md`](ADMINISTRATION.md) is a stub pointing here.
+- **[Installation](https://weftplane.github.io/weftplane/installation/)** ([`docs/installation.md`](docs/installation.md)) — the v1.1.0 install story end-to-end: one-command umbrella install, embedded datastores, exposure and controllers, secrets, external DB, Studio, cluster registration, upgrades, air-gap.
+- **[Configuration](https://weftplane.github.io/weftplane/configuration/)** ([`docs/configuration.md`](docs/configuration.md)) — day-1 configuration: workspaces and roles, agent runtimes, Lens telemetry, Gate policy, Gateway runtime.
+- **[Administration](https://weftplane.github.io/weftplane/administration/)** ([`docs/administration.md`](docs/administration.md)) — the deep value reference and day-2 operations on any conformant cluster. The root-level [`ADMINISTRATION.md`](ADMINISTRATION.md) is a stub pointing here.
 - **[Architecture](https://weftplane.github.io/weftplane/architecture/)** ([`docs/architecture.md`](docs/architecture.md)) — the component map, trust model, state stores, and request paths.
 - [`docs/design/design-platform.md`](docs/design/design-platform.md) — the platform design record (retained for reference): contract index, decision log, risks.
 - [`docs/`](docs/) — docs-site source (MkDocs).
-- Release notes per component on GitHub Releases (e.g. the [v1.0.1 umbrella release](https://github.com/weftplane/weftplane/releases/tag/v1.0.1)).
+- Release notes per component on GitHub Releases (e.g. the [v1.1.0 umbrella release](https://github.com/weftplane/weftplane/releases/tag/v1.1.0)).
 - Local development: `make local-up` in this repo boots the T0 topology on kind (hermetic dev datastores; dev-only, not a production path) — see [`deploy/local/`](deploy/local/).
 
 ## Community
@@ -165,13 +213,15 @@ There is no dedicated offline-bundle tooling published in the current release �
 
 ## Status
 
-**Status: production-ready.** Weftplane v1.0.1 (released 2026-12-05; v1.0.0 GA 2026-11-27) is validated end-to-end: air-gapped offline install (image/chart bundle), per-component Helm charts, durable Postgres-backed datastores, and a full agent lifecycle proof — workspace → definition → publish → policy gate → sandboxed run → dual-grader evaluation (LLM judge + JSON schema) → per-grader run leases → results and transcripts persisted → clean teardown. Platform REST APIs are stable at `/v1`; the `agents.weftplane.io` CRDs are `v1alpha1`.
+**Status: production-ready.** Weftplane v1.1.0 (released 2026-12-10; v1.0.0 GA 2026-11-27) is validated end-to-end: air-gapped offline install, the one-command umbrella chart, durable Postgres-backed datastores, and a full agent lifecycle proof — workspace → definition → publish → policy gate → sandboxed run → dual-grader evaluation (LLM judge + JSON schema) → per-grader run leases → results and transcripts persisted → clean teardown. Platform REST APIs are stable at `/v1`; the `agents.weftplane.io` CRDs are `v1alpha1`.
 
-v1.0.1 (2026-12-05) restores release-artifact parity: all ten public components re-cut following the repository consolidation, and v1.0.1 is install-verified end-to-end on a production-grade cluster with zero bypasses.
+v1.1.0 (2026-12-10) makes the umbrella chart the supported install: one Helm release deploys the full stack with an embedded PostgreSQL datastore, an embedded OCI registry, automatic secret bootstrap, an automatic database contract, and Ingress exposure on by default (no NodePorts). It composes the current component set — core 1.0.5, gate 1.0.4, gateway 1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.5, fleet 1.0.2, operator 1.0.2, and the vendored Studio 1.0.1 (disabled by default).
 
 Known gaps, stated so you can plan around them (full list in [docs/administration.md §8](docs/administration.md)):
 
-- The umbrella chart installs nothing — per-component charts are the supported install path.
+- One umbrella release per cluster: the Gate and Operator ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a second release in another namespace would collide on them.
+- Studio 1.0.1 is vendored in the umbrella because its chart package is not yet published to GHCR; its service-principal credential still requires the first-run admin before enabling.
+- The embedded PostgreSQL and OCI registry are single-replica with PVCs and no HA/failover/backup tooling; use a managed Postgres and external OCI backend for a highly available production posture.
 - No cosign/SBOM verification of the released GHCR images or charts; the platform verifies artifacts *inside* the platform (Gate policy, Agent signer keys), but there is no published verification story for the install source itself.
 - Fleet runs single-replica with no HA story; its state lives in a single ConfigMap.
 - The `AgentWorkflow` CRD is registered but the workflow engine is not implemented.

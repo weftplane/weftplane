@@ -1,0 +1,58 @@
+{{- /*
+  Studio egress supplement.
+
+  The vendored studio chart's NetworkPolicy allows egress to pods labelled
+  app.kubernetes.io/name: weftplane-core / weftplane-gateway / weftplane-lens,
+  which is how the studio repo's own dev deploy labels them. In the umbrella
+  the subcharts label their pods core / gateway / lens, so that allow-list
+  matches nothing and studio -> Core (8081), studio -> Gateway (8443) and
+  studio -> lens-ingest (4318) are dropped. This additive policy restores
+  exactly those three legs; studio's own policy still governs DNS and the
+  database, and the gateway policy already admits studio's namespace on 8443.
+*/}}
+{{- if .Values.studio }}
+{{- if .Values.studio.enabled }}
+{{- $np := dig "networkPolicy" (dict) .Values.studio }}
+{{- if dig "enabled" true $np }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-studio-egress-access" .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: studio
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: studio
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: core
+      ports:
+        - protocol: TCP
+          port: 8081
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+      ports:
+        - protocol: TCP
+          port: 8443
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: lens
+      ports:
+        - protocol: TCP
+          port: 4318
+{{- end }}
+{{- end }}
+{{- end }}

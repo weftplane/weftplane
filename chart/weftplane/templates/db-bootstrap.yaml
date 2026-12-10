@@ -1,0 +1,662 @@
+{{- if .Values.bootstrap }}
+{{- if .Values.bootstrap.enabled }}
+{{- if .Values.bootstrap.databaseBootstrap }}
+{{- if .Values.bootstrap.databaseBootstrap.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- $db := .Values.bootstrap.databaseBootstrap }}
+{{- $kubectlImage := default "alpine/k8s:1.31.4" $db.kubectlImage }}
+{{- $postgresImage := default "postgres:17.6-alpine" $db.postgresImage }}
+{{- $timeoutSeconds := int (default 300 $db.timeoutSeconds) }}
+
+{{- /* Component enablement (missing keys fall back to the umbrella defaults). */}}
+{{- $core := true }}
+{{- if .Values.core }}
+{{- if hasKey .Values.core "enabled" }}
+{{- $core = .Values.core.enabled }}
+{{- end }}
+{{- end }}
+{{- $gate := true }}
+{{- if .Values.gate }}
+{{- if hasKey .Values.gate "enabled" }}
+{{- $gate = .Values.gate.enabled }}
+{{- end }}
+{{- end }}
+{{- $gateway := true }}
+{{- if .Values.gateway }}
+{{- if hasKey .Values.gateway "enabled" }}
+{{- $gateway = .Values.gateway.enabled }}
+{{- end }}
+{{- end }}
+{{- $lens := true }}
+{{- if .Values.lens }}
+{{- if hasKey .Values.lens "enabled" }}
+{{- $lens = .Values.lens.enabled }}
+{{- end }}
+{{- end }}
+{{- $registry := true }}
+{{- if .Values.registry }}
+{{- if hasKey .Values.registry "enabled" }}
+{{- $registry = .Values.registry.enabled }}
+{{- end }}
+{{- end }}
+{{- $studio := false }}
+{{- if .Values.studio }}
+{{- if hasKey .Values.studio "enabled" }}
+{{- $studio = .Values.studio.enabled }}
+{{- end }}
+{{- end }}
+
+{{- /* Embedded Postgres unless postgresql.enabled is explicitly false. */}}
+{{- $embedded := true }}
+{{- if .Values.postgresql }}
+{{- if hasKey .Values.postgresql "enabled" }}
+{{- $embedded = .Values.postgresql.enabled }}
+{{- end }}
+{{- end }}
+{{- $external := dig "enabled" false (.Values.externalDatabase | default dict) }}
+{{- if and $external $embedded }}
+{{- fail "externalDatabase.enabled=true requires postgresql.enabled=false; otherwise the embedded Postgres is still installed" }}
+{{- end }}
+
+{{- $dbMode := "embedded" }}
+{{- if not $embedded }}
+{{- $dbMode = "external" }}
+{{- end }}
+{{- /* Embedded Postgres serves plaintext; external datastores default to TLS. */}}
+{{- $sslmode := "disable" }}
+{{- if eq $dbMode "external" }}
+{{- $sslmode = dig "sslmode" "require" (.Values.externalDatabase | default dict) }}
+{{- end }}
+
+{{- $adminHost := "weftplane-postgres" }}
+{{- $adminPort := 5432 }}
+{{- $database := "weftplane" }}
+{{- $adminUser := "postgres" }}
+{{- $adminSecret := "weftplane-postgres-auth" }}
+{{- $adminUsernameKey := "username" }}
+{{- $adminPasswordKey := "postgres-password" }}
+{{- $dsnHost := "weftplane-postgres" }}
+
+{{- if eq $dbMode "embedded" }}
+{{- if .Values.postgresql }}
+{{- if .Values.postgresql.auth }}
+{{- $database = default "weftplane" .Values.postgresql.auth.database }}
+{{- $adminUser = default "postgres" .Values.postgresql.auth.username }}
+{{- $adminSecret = default "weftplane-postgres-auth" .Values.postgresql.auth.existingSecret }}
+{{- end }}
+{{- if .Values.postgresql.service }}
+{{- $adminPort = default 5432 .Values.postgresql.service.port }}
+{{- end }}
+{{- end }}
+{{- $dsnHost = "weftplane-postgres" }}
+{{- else }}
+{{- if .Values.externalDatabase }}
+{{- $adminHost = required "externalDatabase.host is required when postgresql.enabled=false" .Values.externalDatabase.host }}
+{{- $adminPort = default 5432 .Values.externalDatabase.port }}
+{{- $database = default "weftplane" .Values.externalDatabase.database }}
+{{- $adminSecret = required "externalDatabase.adminSecret is required when postgresql.enabled=false" .Values.externalDatabase.adminSecret }}
+{{- $adminUsernameKey = default "username" .Values.externalDatabase.adminUsernameKey }}
+{{- $adminPasswordKey = default "password" .Values.externalDatabase.adminPasswordKey }}
+{{- $dsnHost = $adminHost }}
+{{- end }}
+{{- end }}
+
+{{- $components := list }}
+{{- if $core }}
+{{- $components = append $components "core" }}
+{{- end }}
+{{- if $gate }}
+{{- $components = append $components "gate" }}
+{{- end }}
+{{- if $gateway }}
+{{- $components = append $components "gateway" }}
+{{- end }}
+{{- if $lens }}
+{{- $components = append $components "lens" }}
+{{- end }}
+{{- if $registry }}
+{{- $components = append $components "registry" }}
+{{- end }}
+{{- if $studio }}
+{{- $components = append $components "studio" }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: weftplane-db-bootstrap
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: db-bootstrap
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: weftplane-db-bootstrap
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: db-bootstrap
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: weftplane-db-bootstrap
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: db-bootstrap
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: weftplane-db-bootstrap
+subjects:
+  - kind: ServiceAccount
+    name: weftplane-db-bootstrap
+    namespace: {{ $ns }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: weftplane-db-bootstrap-config
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: db-bootstrap
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "1"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+data:
+  fetch-db.sh: |
+    #!/bin/sh
+    # Copy existing DSN/credential secrets into /work/out so a partial install
+    # keeps the passwords already in use. Missing secrets are a no-op.
+    set -eu
+    umask 077
+
+    ns="${NAMESPACE:?NAMESPACE is required}"
+    mkdir -p /work/out/secrets /work/out/admin
+
+    # get_key SECRET KEY OUTFILE -- decode KEY from SECRET when both exist.
+    get_key() {
+      secret="$1"
+      key="$2"
+      out="$3"
+      if ! kubectl -n "$ns" get secret "$secret" >/dev/null 2>&1; then
+        return 0
+      fi
+      value=$(kubectl -n "$ns" get secret "$secret" -o jsonpath="{.data.$key}" 2>/dev/null || true)
+      if [ -z "$value" ]; then
+        echo "secret/$secret has no key '$key'; ignoring"
+        return 0
+      fi
+      mkdir -p "$(dirname "$out")"
+      printf '%s' "$value" | base64 -d > "$out"
+    }
+
+    get_key weftplane-core-db url /work/out/secrets/weftplane-core-db/url
+    get_key gate-db url /work/out/secrets/gate-db/url
+    get_key gateway-db-creds username /work/out/secrets/gateway-db-creds/username
+    get_key gateway-db-creds password /work/out/secrets/gateway-db-creds/password
+    get_key lens-db dsn /work/out/secrets/lens-db/dsn
+    get_key registry-db dsn /work/out/secrets/registry-db/dsn
+    get_key studio-db url /work/out/secrets/studio-db/url
+
+    if [ "$DB_MODE" = "embedded" ]; then
+      get_key "$ADMIN_SECRET" "$ADMIN_PASSWORD_KEY" /work/out/admin/password
+    else
+      get_key "$ADMIN_SECRET" "$ADMIN_USERNAME_KEY" /work/out/admin/username
+      get_key "$ADMIN_SECRET" "$ADMIN_PASSWORD_KEY" /work/out/admin/password
+    fi
+  wait-and-bootstrap.sh: |
+    #!/bin/sh
+    # Wait for Postgres, create the database if absent, then apply the DB
+    # contract (roles, schemas, extensions, grants) idempotently. Passwords are
+    # read from existing secrets or generated once and passed to psql with -v;
+    # they are never printed.
+    set -eu
+    umask 077
+
+    mode="${DB_MODE:?DB_MODE is required}"
+    timeout="${TIMEOUT_SECONDS:-300}"
+    host="${DSN_HOST:?DSN_HOST is required}"
+    port="${DSN_PORT:?DSN_PORT is required}"
+    database="${DSN_DB:?DSN_DB is required}"
+    maintenance_db="${MAINTENANCE_DB:-postgres}"
+
+    if [ "$mode" = "embedded" ]; then
+      admin_user="${PGADMIN_USER:-postgres}"
+    else
+      admin_user=$(cat /work/out/admin/username 2>/dev/null || true)
+      [ -n "$admin_user" ] || {
+        echo "external admin username was not fetched from secret/$ADMIN_SECRET" >&2
+        exit 1
+      }
+    fi
+
+    [ -s /work/out/admin/password ] || {
+      echo "admin password was not fetched from secret/$ADMIN_SECRET" >&2
+      exit 1
+    }
+
+    echo "waiting for postgres at ${host}:${port} (timeout ${timeout}s)"
+    deadline=$(( $(date +%s) + timeout ))
+    while :; do
+      if pg_isready -h "$host" -p "$port" -q; then
+        break
+      fi
+      if [ "$(date +%s)" -ge "$deadline" ]; then
+        echo "timed out waiting for postgres at ${host}:${port}" >&2
+        exit 1
+      fi
+      sleep 2
+    done
+
+    export PGPASSWORD="$(cat /work/out/admin/password)"
+    export PGCONNECT_TIMEOUT=10
+
+    echo "creating database '$database' when absent"
+    psql -X -w -q -v ON_ERROR_STOP=1 \
+      -h "$host" -p "$port" -U "$admin_user" -d "$maintenance_db" \
+      -v dbname="$database" -v db_owner="$admin_user" \
+      -f /scripts/create-db.sql
+
+    gen_password() {
+      dd if=/dev/urandom bs=32 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'
+    }
+
+    # resolve_dsn_password COMPONENT SECRET KEY ROLE
+    # Reuse the password embedded in an existing DSN secret, else generate one.
+    # Passwords minted by this chart are 32-byte hex, so they are URL-safe and
+    # need no percent-decoding.
+    resolve_dsn_password() {
+      component="$1"
+      secret="$2"
+      key="$3"
+      role="$4"
+      src="/work/out/secrets/$secret/$key"
+      dest="/work/out/pw/$component"
+      mkdir -p /work/out/pw
+      if [ -s "$src" ]; then
+        dsn=$(cat "$src")
+        case "$dsn" in
+          postgres://*@*) ;;
+          *)
+            echo "existing secret/$secret/$key is not a postgres:// DSN" >&2
+            exit 1
+            ;;
+        esac
+        rest=${dsn#postgres://}
+        userinfo=${rest%%@*}
+        dsn_user=${userinfo%%:*}
+        dsn_password=${userinfo#*:}
+        if [ "$dsn_user" != "$role" ]; then
+          echo "existing secret/$secret/$key uses role '$dsn_user', expected '$role'" >&2
+          exit 1
+        fi
+        if [ -z "$dsn_password" ]; then
+          echo "existing secret/$secret/$key has an empty password" >&2
+          exit 1
+        fi
+        printf '%s' "$dsn_password" > "$dest"
+      else
+        gen_password > "$dest"
+      fi
+    }
+
+    resolve_dsn_password core weftplane-core-db url wp_core
+    resolve_dsn_password gate gate-db url wp_gate
+    resolve_dsn_password lens lens-db dsn wp_lens
+    resolve_dsn_password registry registry-db dsn wp_registry
+    resolve_dsn_password studio studio-db url wp_studio
+
+    # gateway-db-creds carries username/password rather than a DSN.
+    if [ -s /work/out/secrets/gateway-db-creds/username ]; then
+      existing_user=$(cat /work/out/secrets/gateway-db-creds/username)
+      if [ "$existing_user" != "wp_gateway" ]; then
+        echo "existing secret/gateway-db-creds/username is '$existing_user', expected 'wp_gateway'" >&2
+        exit 1
+      fi
+    fi
+    if [ -s /work/out/secrets/gateway-db-creds/password ]; then
+      cat /work/out/secrets/gateway-db-creds/password > /work/out/pw/gateway
+    else
+      gen_password > /work/out/pw/gateway
+    fi
+
+    echo "applying database contract (roles, schemas, extensions, grants)"
+    psql -X -w -q -v ON_ERROR_STOP=1 \
+      -h "$host" -p "$port" -U "$admin_user" -d "$database" \
+      -v dbname="$database" \
+      -v pw_core="$(cat /work/out/pw/core)" \
+      -v pw_gate="$(cat /work/out/pw/gate)" \
+      -v pw_gateway="$(cat /work/out/pw/gateway)" \
+      -v pw_lens="$(cat /work/out/pw/lens)" \
+      -v pw_registry="$(cat /work/out/pw/registry)" \
+      -v pw_studio="$(cat /work/out/pw/studio)" \
+      -f /scripts/bootstrap.sql
+
+    # The registry does not migrate itself: apply its vendored migrations as
+    # the owning role. Both files are idempotent (CREATE ... IF NOT EXISTS).
+    if [ "$REGISTRY_ENABLED" = "true" ]; then
+      echo "applying registry migrations as wp_registry"
+      PGPASSWORD="$(cat /work/out/pw/registry)" psql -X -w -q -v ON_ERROR_STOP=1 \
+        -h "$host" -p "$port" -U wp_registry -d "$database" \
+        -f /registry-migrations/001_registry_schema.sql \
+        -f /registry-migrations/002_idempotency.sql
+    fi
+
+    sslmode="${SSLMODE:-disable}"
+    write_dsn() {
+      secret="$1"
+      key="$2"
+      role="$3"
+      component="$4"
+      dir="/work/out/new/$secret"
+      mkdir -p "$dir"
+      printf 'postgres://%s:%s@%s:%s/%s?sslmode=%s' \
+        "$role" "$(cat "/work/out/pw/$component")" "$host" "$port" "$database" "$sslmode" > "$dir/$key"
+    }
+
+    for component in $ENABLED_COMPONENTS; do
+      case "$component" in
+        core) write_dsn weftplane-core-db url wp_core core ;;
+        gate) write_dsn gate-db url wp_gate gate ;;
+        lens) write_dsn lens-db dsn wp_lens lens ;;
+        registry) write_dsn registry-db dsn wp_registry registry ;;
+        studio) write_dsn studio-db url wp_studio studio ;;
+        gateway)
+          mkdir -p /work/out/new/gateway-db-creds
+          printf 'wp_gateway' > /work/out/new/gateway-db-creds/username
+          cat /work/out/pw/gateway > /work/out/new/gateway-db-creds/password
+          ;;
+      esac
+    done
+  apply-secrets.sh: |
+    #!/bin/sh
+    # Create only the DSN secrets that do not exist yet. Existing secrets are
+    # never overwritten so their passwords keep matching the database roles.
+    set -eu
+    umask 077
+
+    ns="${NAMESPACE:?NAMESPACE is required}"
+    [ -d /work/out/new ] || {
+      echo "no computed secrets under /work/out/new" >&2
+      exit 1
+    }
+
+    created=0
+    for dir in /work/out/new/*; do
+      [ -d "$dir" ] || continue
+      name=$(basename "$dir")
+      if kubectl -n "$ns" get secret "$name" >/dev/null 2>&1; then
+        echo "secret/$name already exists; leaving it unchanged"
+        continue
+      fi
+      kubectl -n "$ns" create secret generic "$name" --from-file="$dir" >/dev/null
+      kubectl -n "$ns" label secret "$name" app.kubernetes.io/managed-by=weftplane-bootstrap >/dev/null
+      echo "created secret/$name"
+      created=$((created + 1))
+    done
+    echo "db bootstrap complete; created ${created} secret(s)"
+  create-db.sql: |
+    -- Create the target database when absent. Runs against the maintenance
+    -- database because CREATE DATABASE cannot run inside a transaction and
+    -- cannot target the database it is connected to.
+    \set ON_ERROR_STOP on
+    SELECT format('CREATE DATABASE %I OWNER %I', :'dbname', :'db_owner')
+    FROM (VALUES (1)) AS v(one)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'dbname')
+    \gexec
+  bootstrap.sql: |
+    -- Database contract for the single shared weftplane database. Every
+    -- statement is idempotent: roles/schemas are created only when absent and
+    -- role passwords are aligned with the DSN secrets on every run.
+    \set ON_ERROR_STOP on
+
+    -- LOGIN roles for the components plus Studio's NOLOGIN role.
+    SELECT format('CREATE ROLE %I %s', v.r, v.mode)
+    FROM (VALUES
+      ('wp_core', 'LOGIN'),
+      ('wp_gate', 'LOGIN'),
+      ('wp_gateway', 'LOGIN'),
+      ('wp_lens', 'LOGIN'),
+      ('wp_registry', 'LOGIN'),
+      ('wp_studio', 'LOGIN'),
+      ('studio', 'NOLOGIN')
+    ) AS v(r, mode)
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v.r)
+    \gexec
+
+    -- Keep role passwords identical to the DSN/credential secrets.
+    ALTER ROLE wp_core WITH LOGIN PASSWORD :'pw_core';
+    ALTER ROLE wp_gate WITH LOGIN PASSWORD :'pw_gate';
+    ALTER ROLE wp_gateway WITH LOGIN PASSWORD :'pw_gateway';
+    ALTER ROLE wp_lens WITH LOGIN PASSWORD :'pw_lens';
+    ALTER ROLE wp_registry WITH LOGIN PASSWORD :'pw_registry';
+    ALTER ROLE wp_studio WITH LOGIN PASSWORD :'pw_studio';
+
+    -- The Studio migration creates role studio itself when absent; pre-creating
+    -- it makes CREATEROLE unnecessary, but grant it for parity anyway.
+    ALTER ROLE wp_studio CREATEROLE;
+
+    -- Extensions are installed as the admin: citext is required by Core's iam
+    -- migration, pg_trgm by Registry's schema migration.
+    CREATE EXTENSION IF NOT EXISTS citext;
+    CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+    -- Schemas owned by their component's role.
+    SELECT format('CREATE SCHEMA IF NOT EXISTS %I AUTHORIZATION %I', v.s, v.o)
+    FROM (VALUES
+      ('iam', 'wp_core'),
+      ('events', 'wp_core'),
+      ('gate', 'wp_gate'),
+      ('gateway', 'wp_gateway'),
+      ('lens', 'wp_lens'),
+      ('registry', 'wp_registry'),
+      ('studio', 'wp_studio')
+    ) AS v(s, o)
+    \gexec
+
+    -- Enforce ownership when a schema pre-existed under another owner.
+    SELECT format('ALTER SCHEMA %I OWNER TO %I', n.nspname, v.o)
+    FROM (VALUES
+      ('iam', 'wp_core'),
+      ('events', 'wp_core'),
+      ('gate', 'wp_gate'),
+      ('gateway', 'wp_gateway'),
+      ('lens', 'wp_lens'),
+      ('registry', 'wp_registry'),
+      ('studio', 'wp_studio')
+    ) AS v(s, o)
+    JOIN pg_namespace n ON n.nspname = v.s
+    WHERE pg_get_userbyid(n.nspowner) <> v.o
+    \gexec
+
+    -- CONNECT + CREATE on the shared database: component migrations run
+    -- `CREATE SCHEMA IF NOT EXISTS <own-schema>` as the component role, and
+    -- PostgreSQL checks CREATE on the database even when the schema exists.
+    SELECT format('GRANT CONNECT, CREATE ON DATABASE %I TO %I', :'dbname', v.r)
+    FROM (VALUES
+      ('wp_core'),
+      ('wp_gate'),
+      ('wp_gateway'),
+      ('wp_lens'),
+      ('wp_registry'),
+      ('wp_studio')
+    ) AS v(r)
+    \gexec
+
+    -- USAGE/CREATE on each component's own schema.
+    SELECT format('GRANT USAGE, CREATE ON SCHEMA %I TO %I', v.s, v.o)
+    FROM (VALUES
+      ('iam', 'wp_core'),
+      ('events', 'wp_core'),
+      ('gate', 'wp_gate'),
+      ('gateway', 'wp_gateway'),
+      ('lens', 'wp_lens'),
+      ('registry', 'wp_registry'),
+      ('studio', 'wp_studio')
+    ) AS v(s, o)
+    \gexec
+
+    -- Studio's NOLOGIN role may use the studio schema.
+    GRANT USAGE ON SCHEMA studio TO studio;
+  001_registry_schema.sql: |
+{{ .Files.Get "files/registry-migrations/001_registry_schema.sql" | indent 4 }}
+  002_idempotency.sql: |
+{{ .Files.Get "files/registry-migrations/002_idempotency.sql" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: weftplane-db-bootstrap
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: db-bootstrap
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    helm.sh/hook-delete-policy: hook-succeeded,before-hook-creation
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ add $timeoutSeconds 180 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: weftplane
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: weftplane
+        app.kubernetes.io/component: db-bootstrap
+    spec:
+      serviceAccountName: weftplane-db-bootstrap
+      restartPolicy: Never
+      volumes:
+        - name: scripts
+          configMap:
+            name: weftplane-db-bootstrap-config
+            defaultMode: 0555
+        - name: work
+          emptyDir: {medium: Memory}   # DB passwords never touch node disk
+        - name: registry-migrations
+          configMap:
+            name: weftplane-db-bootstrap-config
+            items:
+              - key: 001_registry_schema.sql
+                path: 001_registry_schema.sql
+              - key: 002_idempotency.sql
+                path: 002_idempotency.sql
+      initContainers:
+        - name: fetch-db
+          image: {{ $kubectlImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/fetch-db.sh"]
+          env:
+            - name: NAMESPACE
+              value: {{ $ns | quote }}
+            - name: DB_MODE
+              value: {{ $dbMode | quote }}
+            - name: ADMIN_SECRET
+              value: {{ $adminSecret | quote }}
+            - name: ADMIN_USERNAME_KEY
+              value: {{ $adminUsernameKey | quote }}
+            - name: ADMIN_PASSWORD_KEY
+              value: {{ $adminPasswordKey | quote }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: work
+              mountPath: /work
+        - name: wait-and-bootstrap
+          image: {{ $postgresImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/wait-and-bootstrap.sh"]
+          env:
+            - name: DB_MODE
+              value: {{ $dbMode | quote }}
+            - name: PGHOST
+              value: {{ $adminHost | quote }}
+            - name: PGPORT
+              value: {{ $adminPort | quote }}
+            - name: PGADMIN_USER
+              value: {{ $adminUser | quote }}
+            - name: DSN_HOST
+              value: {{ $dsnHost | quote }}
+            - name: DSN_PORT
+              value: {{ $adminPort | quote }}
+            - name: DSN_DB
+              value: {{ $database | quote }}
+            - name: SSLMODE
+              value: {{ $sslmode | quote }}
+            - name: MAINTENANCE_DB
+              value: "postgres"
+            - name: TIMEOUT_SECONDS
+              value: {{ $timeoutSeconds | quote }}
+            - name: ENABLED_COMPONENTS
+              value: {{ join " " $components | quote }}
+            - name: REGISTRY_ENABLED
+              value: {{ $registry | quote }}
+            - name: ADMIN_SECRET
+              value: {{ $adminSecret | quote }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: registry-migrations
+              mountPath: /registry-migrations
+              readOnly: true
+            - name: work
+              mountPath: /work
+      containers:
+        - name: apply-secrets
+          image: {{ $kubectlImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/scripts/apply-secrets.sh"]
+          env:
+            - name: NAMESPACE
+              value: {{ $ns | quote }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: work
+              mountPath: /work
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

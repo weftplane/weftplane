@@ -60,5 +60,11 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build chart dependencies
+        run: helm dependency build chart/weftplane
       - name: Lint umbrella chart
         run: helm lint chart/weftplane
+      - name: Render default install
+        run: helm template weftplane chart/weftplane -n weftplane-system > /dev/null
+      - name: Render with Studio enabled
+        run: helm template weftplane chart/weftplane -n weftplane-system --set studio.enabled=true > /dev/null
