@@ -42,6 +42,7 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 
 - **[Quickstart](quickstart.md)** — the happy path from zero to a working platform, copy-pasteable.
 - **[Installation](installation.md)** — prerequisites, the one-command umbrella install (embedded datastores, hook-generated secrets, Ingress exposure), and per-component overrides with verification at every step.
+- **[Identity, SSO, and access](identity.md)** — OIDC wiring for the Console and CLI, roles and team onboarding over Core REST, a Dex worked example, and Keycloak notes.
 - **[Configuration](configuration.md)** — workspaces and roles, agent runtimes, telemetry bindings, and policy.
 - **[Administration](administration.md)** — the deep reference: secrets matrix, TLS/PKI, day-2 operations, token rotation, upgrades, and backups.
 - **[Troubleshooting](troubleshooting.md)** — every known failure mode as symptom → cause → fix.
@@ -50,4 +51,4 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 
 ## Status
 
-Components version independently; the current per-chart release set is tabled in [Installation §1.1](installation.md#11-component-versions-current-release-set). The supported install path is the [umbrella chart](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) (chart 1.2.0): one `helm install` deploys every component, an embedded PostgreSQL datastore, an embedded OCI registry, and Ingress exposure, with the component charts available individually for advanced overrides. See the [CHANGELOG](https://github.com/weftplane/weftplane/blob/main/CHANGELOG.md) and the [platform design record](design/design-platform.md) for the normative cross-component decisions.
+Components version independently; the current per-chart release set is tabled in [Installation §1.1](installation.md#11-component-versions-current-release-set). The supported install path is the [umbrella chart](https://github.com/weftplane/weftplane/tree/main/chart/weftplane) (chart 1.2.1): one `helm install` deploys every component, an embedded PostgreSQL datastore, an embedded OCI registry, and Ingress exposure, with the component charts available individually for advanced overrides. See the [CHANGELOG](https://github.com/weftplane/weftplane/blob/main/CHANGELOG.md) and the [platform design record](design/design-platform.md) for the normative cross-component decisions.

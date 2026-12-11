@@ -232,6 +232,13 @@ rm -f boot-token.txt bootstrap.json
 ADMIN_TOKEN=$(python3 -c 'import json;print(json.load(open("session.json"))["accessToken"])')
 ```
 
+Shell history stores the literal `$ADMIN_TOKEN`, not its value, but `curl -H
+"Authorization: Bearer $ADMIN_TOKEN"` expands the token into the process argv
+(visible to other local users via `ps`) and any audit/log of the command. On a
+shared host, pass the header from a 0600 file instead (`curl -H @admin-headers.txt`,
+with the file containing `Authorization: Bearer <token>`), and delete it when
+done.
+
 The response also carries a rotating `refreshToken`; refresh with
 `POST /v1/auth/sessions/refresh` (body `{"refreshToken":"…"}`) when the access
 token expires. `wftctl` sessions refresh automatically for CLI verbs. The
@@ -393,8 +400,8 @@ message.
 
 ### 4.2 Issuer reachability
 
-Three different clients reach the IdP, and the URLs need not be identical —
-only the **issuer string** must match Core's `core.config.idpIssuer` exactly:
+Four parties reach the IdP, and the URLs they use need not be identical — only
+the **issuer string** must match Core's `core.config.idpIssuer` exactly:
 
 - **Core** must reach the issuer URL for discovery and JWKS.
 - **The browser** must reach `console.idp.authorizeUrl`.
@@ -453,8 +460,8 @@ configurable. Register that client (or share one public client id as above)
 with the IdP. The IdP must advertise a `device_authorization_endpoint` for the
 default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.5 requests
 the `groups` scope only when the issuer's discovery advertises it, so IdP group
-bindings apply to CLI sessions where the scope exists; older CLIs request only
-`openid profile email`.
+bindings apply to CLI sessions where the scope exists. CLIs 1.0.0–1.0.4 request
+`openid offline_access` and do not request `groups`.
 
 ## 5. Dex worked example
 
@@ -477,6 +484,10 @@ unset DEX_PASSWORD
 ```
 
 Paste the resulting `$2y$…` string into `staticPasswords[].hash` below.
+`htpasswd -b` requires the password on argv (there is no stdin-only batch mode
+for the bcrypt format Dex expects), so the plaintext is briefly visible in the
+local process list. Run this on a trusted workstation, not a shared host, and
+`unset` the variable immediately (as above).
 
 ### 5.1 Dex manifests
 
@@ -672,10 +683,14 @@ wftctl whoami
 client secret is involved, and the device flow uses no redirect URI. When
 prompted, open the device verification URI, which is `<issuer>/device` (here
 `http://dex.weftplane-system.svc.cluster.local:5556/dex/device`), and enter the
-code. Dex 2.33 and later support the RFC 8628 device flow; if an older build
-does not advertise `device_authorization_endpoint`, upgrade Dex. The
-`--browser` PKCE flow needs a registered loopback redirect URI, which Dex's
-exact-match redirect list makes awkward — prefer the device flow.
+code. That URI is **browser-facing**: with the in-cluster issuer above, an
+outside browser cannot resolve `dex.weftplane-system.svc.cluster.local`, so
+either reach it through the public ingress (`http://dex.weftplane.local/dex/device`)
+or port-forward Dex, or use the split-horizon/public-issuer option below. Dex
+2.33 and later support the RFC 8628 device flow; if an older build does not
+advertise `device_authorization_endpoint`, upgrade Dex. The `--browser` PKCE
+flow needs a registered loopback redirect URI, which Dex's exact-match redirect
+list makes awkward — prefer the device flow.
 
 If the CLI runs outside the cluster and the issuer is in-cluster, either run
 `wftctl` in-cluster or switch Dex to a single **publicly resolvable** issuer
@@ -690,8 +705,12 @@ identical everywhere.
   Standard flow enabled and PKCE (`S256`) enforced. Set the valid redirect URI
   to exactly `<console.url>/auth/callback` (for example
   `https://console.example.com/auth/callback`). Set `console.idp.clientId` to
-  the client id and `console.idp.tokenUrl` to
-  `https://<keycloak>/realms/<realm>/protocol/openid-connect/token`.
+  the client id, `console.idp.tokenUrl` to
+  `https://<keycloak>/realms/<realm>/protocol/openid-connect/token`, and
+  `console.idp.authorizeUrl` to
+  `https://<keycloak>/realms/<realm>/protocol/openid-connect/auth`. All three
+  IdP values plus a non-empty `console.console.url` are required; otherwise the
+  Console reports `idpEnabled:false` and SSO is silently off.
 - **Issuer.** `core.config.idpIssuer` is
   `https://<keycloak>/realms/<realm>` (Keycloak's issuer includes the realm
   path). Pin Keycloak's `--hostname` to the public issuer URL exactly, so the
@@ -727,8 +746,10 @@ curl -s -H 'x-weftplane-console: 1' http://console.weftplane.local/auth/config
 # {"idpEnabled":true,"pickupEnabled":true,"client":"console"}
 ```
 
-`idpEnabled` is true when `authorizeUrl`, `tokenUrl`, and `clientId` are all
-set. Then:
+`idpEnabled` is true only when `console.idp.authorizeUrl`, `console.idp.tokenUrl`,
+and `console.idp.clientId` are all set **and** `console.console.url` is
+non-empty (the redirect URI is `<console.url>/auth/callback`). If any is
+missing, `idpEnabled` is false and SSO is silently off. Then:
 
 ```sh
 # Core's readiness (unrelated to OIDC, but confirms the pod is serving).

@@ -7,5 +7,10 @@
 {{- if not .Values.core.config.idpIssuer }}
 {{- fail "console.idp.authorizeUrl is set but core.config.idpIssuer is empty; Core cannot verify ID tokens without an issuer. Set core.config.idpIssuer to the IdP's exact issuer URL and core.config.idpAudience to the token audience" }}
 {{- end }}
+{{- else if $idp.tokenUrl }}
+{{- fail "console.idp.tokenUrl is set but console.idp.authorizeUrl is empty; set all three (authorizeUrl, tokenUrl, clientId) to enable Console SSO, or unset tokenUrl" }}
 {{- end }}
+{{- end }}
+{{- if and .Values.core.config.idpIssuer (not .Values.core.config.idpAudience) }}
+{{- fail "core.config.idpIssuer is set but core.config.idpAudience is empty; Core rejects every ID token without an audience. Set core.config.idpAudience to the token audience (for the CLI's fixed client id, `wftctl`)" }}
 {{- end }}

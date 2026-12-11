@@ -28,12 +28,11 @@ with Dex and Keycloak guides.
 - Console dependency bumped to chart 1.0.7, which deploys the `console:v1.0.7`
   image; the release is chart-focused (IdP egress scoping and validation).
 - Shared-client defaults: `core.config.idpAudience` defaults to `wftctl` (was
-  `weftplane-core`, then briefly `weftplane-console`) and
-  `console.idp.clientId` defaults to `wftctl`. The CLI's client id is fixed,
-  so one public client named `wftctl` serves both Console SSO and
-  `wftctl login`; a Console-only IdP may set both values to any matching
-  client id. OIDC installs that relied on an earlier default must set the
-  audience explicitly.
+  `weftplane-core`) and `console.idp.clientId` defaults to `wftctl`. The CLI's
+  client id is fixed, so one public client named `wftctl` serves both Console
+  SSO and `wftctl login`; a Console-only IdP may set both values to any
+  matching client id. OIDC installs that relied on an earlier default must set
+  the audience explicitly.
 - Docs pin `wftctl` 1.0.5, which requests the `groups` scope only when the
   issuer's discovery advertises it (device flow and `--browser` PKCE), so IdP
   group bindings apply to CLI sessions. Issuers without the scope behave as
