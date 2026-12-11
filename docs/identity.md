@@ -507,12 +507,13 @@ data:
         redirectURIs:
           - http://console.weftplane.local/auth/callback
     staticPasswords:
-      - email: admin@example.com
+      - email: admin@weftplane.local
         hash: "<bcrypt-hash>"
         username: admin
         userID: "0e5b3d9f-1c2a-4f6b-9a7d-2c8e4b1f6a3d"
         groups:
-          - weftplane-team
+          - platform-admins
+          - team-a
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -621,20 +622,20 @@ address) so the browser can reach the authorize URL.
 
 Open `http://console.weftplane.local`, choose **Sign in with SSO**, and log in
 with the Dex static user. The login form field is the **email**
-(`admin@example.com`) — Dex's password DB is keyed by email, not username. The
-first sign-in provisions the Core user; that user starts with no platform
+(`admin@weftplane.local`) — Dex's password DB is keyed by email, not username.
+The first sign-in provisions the Core user; that user starts with no platform
 privileges.
 
 Dex v2.45.0+ honors `staticPasswords[].groups` and includes them in the ID
 token when the client requests the `groups` scope. The Console requests
 `openid profile email groups`, and `wftctl` 1.0.5 requests it when advertised,
-so the example above creates the Core group `weftplane-team` on first login.
-Bind that group once to grant team-wide access (§3.5):
+so the example above creates the Core groups `platform-admins` and `team-a` on
+first login. Bind `platform-admins` once to grant team-wide access (§3.5):
 
 ```sh
 GROUP_ID=$(curl -s "$CORE_URL/v1/groups?limit=100" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
-  | python3 -c 'import json,sys;print(next(g["id"] for g in json.load(sys.stdin)["items"] if g.get("name")=="weftplane-team"))')
+  | python3 -c 'import json,sys;print(next(g["id"] for g in json.load(sys.stdin)["items"] if g.get("name")=="platform-admins"))')
 
 curl -s -X POST "$CORE_URL/v1/workspaces/default/role_bindings" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
@@ -699,17 +700,16 @@ identical everywhere.
   in-cluster URL as the issuer and a public URL for
   `console.idp.authorizeUrl`, or split-horizon DNS.
 - **Audience.** Keycloak's ID token `aud` is the client id by default. Either
-  set `core.config.idpAudience` to the client id, or add a client-scope
-  **Audience** mapper that includes your configured audience value in the ID
-  token (then set `core.config.idpAudience` to that value).
-- **Groups and audience in one scope.** Create a client scope named `groups`
-  (dedicated, or added as a default scope on the client) carrying two mappers:
-  a **Group Membership** mapper with token claim name `groups`, "Full group
-  path" off, and `id.token.claim` true; and an **Audience** mapper with
-  `id.token.claim` true and your configured audience as an extra audience.
-  Because the scope is named `groups`, `wftctl` 1.0.5's conditional request
-  resolves and the CLI's ID token carries both the group names and the
-  audience. Core syncs the group names with `source: oidc`.
+  set `core.config.idpAudience` to the client id, or add an **Audience**
+  mapper on the `wftctl` client with `id.token.claim` true and your configured
+  audience as an extra audience (then set `core.config.idpAudience` to that
+  value).
+- **Groups.** Create a client scope named `groups` (dedicated, or added as a
+  default scope on the client) with an **oidc-group-membership-mapper**:
+  claim name `groups`, `id.token.claim` true, and "Full group path" off
+  (`full.path: false`). Because the scope is named `groups`, `wftctl` 1.0.5's
+  conditional request resolves and the CLI's ID token carries the plain group
+  names. Core syncs them with `source: oidc`.
 - **CLI.** Enable the Device Authorization Grant on a public client with id
   `wftctl`, or share the Console's client id as described in
   [Audience semantics](#44-audience-semantics). `wftctl login --issuer

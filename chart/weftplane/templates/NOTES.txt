@@ -66,6 +66,18 @@ OIDC / SSO is enabled:
   The first SSO sign-in JIT-provisions the Core user and syncs the token's
   `groups` claim into Core groups. New users have no privileges until an admin
   grants role bindings — see docs/identity.md.
+{{- else }}
+
+OIDC / SSO is disabled (core.config.idpIssuer is empty). Bootstrap-token and
+API-token auth still work.
+{{- if .Values.console.enabled }}
+
+  To enable Console SSO, set core.config.idpIssuer and core.config.idpAudience,
+  plus console.idp.authorizeUrl, console.idp.tokenUrl, and console.idp.clientId.
+  The Console's registered redirect URI must be
+  {{ .Values.console.console.url }}/auth/callback. For an in-cluster IdP also set
+  console.networkPolicy.idpNamespace and console.networkPolicy.idpPort.
+{{- end }}
 {{- end }}
 
 First run — CLI (recommended):
