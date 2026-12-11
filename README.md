@@ -69,7 +69,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ### Installing `wftctl`
 
-`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.3 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.3): download the archive for your platform (`wftctl_1.0.3_Darwin_arm64.tar.gz`, `wftctl_1.0.3_Darwin_x86_64.tar.gz`, `wftctl_1.0.3_Linux_arm64.tar.gz`, `wftctl_1.0.3_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.3`. `wftctl version` must print `1.0.3` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
+`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.4 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.4): download the archive for your platform (`wftctl_1.0.4_Darwin_arm64.tar.gz`, `wftctl_1.0.4_Darwin_x86_64.tar.gz`, `wftctl_1.0.4_Linux_arm64.tar.gz`, `wftctl_1.0.4_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.4`. `wftctl version` must print `1.0.4` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
 
 ### Tag semantics — read this first
 
@@ -183,7 +183,7 @@ in [Installation §8](https://weftplane.github.io/weftplane/installation/#map-ku
 ```sh
 kubectl get crds | grep agents.weftplane.io   # 9 kinds present (incl. mcpartifacts, sandboxruns)
 kubectl -n weftplane-system get pods          # all Running/Ready
-wftctl version                                # 1.0.3, contract c10-v1
+wftctl version                                # 1.0.4, contract c10-v1
 wftctl login && wftctl whoami
 wftctl search agent <query>                   # catalog search via Core's registry proxy
 ```

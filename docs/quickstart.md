@@ -18,7 +18,7 @@ day-2 operations, use [Installation](installation.md) and
   or plan to port-forward instead.
 - A default StorageClass for the embedded datastores' PVCs.
 - Anonymous access to `ghcr.io/weftplane`.
-- `wftctl` 1.0.3 on your `PATH`, and
+- `wftctl` 1.0.4 on your `PATH`, and
   `kubectl` pointed at the target cluster.
 
 ## 1. Install
