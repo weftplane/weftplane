@@ -18,14 +18,14 @@ day-2 operations, use [Installation](installation.md) and
   or plan to port-forward instead.
 - A default StorageClass for the embedded datastores' PVCs.
 - Anonymous access to `ghcr.io/weftplane`.
-- `wftctl` 1.0.4 on your `PATH`, and
+- `wftctl` 1.0.5 on your `PATH`, and
   `kubectl` pointed at the target cluster.
 
 ## 1. Install
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.0 -n weftplane-system --create-namespace
+  --version 1.2.1 -n weftplane-system --create-namespace
 ```
 
 Helm runs the secret-bootstrap hook, applies the release, then runs the
@@ -204,4 +204,6 @@ kubectl get crd | grep agents.weftplane.io
   telemetry, and policy.
 - [Administration](administration.md) — the deep reference and day-2
   operations.
+- [Identity, SSO, and access](identity.md) — enable OIDC SSO and onboard a
+  team with role bindings.
 - [Troubleshooting](troubleshooting.md) — every known failure mode.

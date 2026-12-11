@@ -9,12 +9,15 @@ Every component can be disabled or overridden.
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.1.0 -n weftplane-system --create-namespace
+  --version 1.2.1 -n weftplane-system --create-namespace
 ```
 
 One umbrella release per cluster: the Gate and Operator
 ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a
 second release in another namespace would collide on them.
+
+The matching CLI is `wftctl` 1.0.5, from the
+[weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases).
 
 The supported default namespace is `weftplane-system` (values that depend on
 the namespace — NetworkPolicy peers, the Gate service account — default to it,
@@ -42,6 +45,23 @@ set `console.networkPolicy.coreNamespace`, `fleet.networkPolicy.coreNamespace`,
 | postgresql (embedded) | yes | official `postgres:17.6-alpine` |
 | ociRegistry (embedded) | yes | `registry:2.8.3` |
 | ingress | yes | console/core/gateway (+studio when enabled); registry Ingress off by default |
+
+## Console SSO / OIDC
+
+| Value | Default | Meaning |
+|---|---|---|
+| `core.config.idpIssuer` | empty | Exact issuer Core accepts and fetches discovery/JWKS from; empty disables OIDC (bootstrap and API-token auth still work) |
+| `core.config.idpAudience` | `wftctl` | Audience the ID token's `aud` must contain; required when `idpIssuer` is set |
+| `console.idp.authorizeUrl` | empty | Browser-facing IdP authorize endpoint; set with the next two to enable Console SSO |
+| `console.idp.tokenUrl` | empty | BFF-facing token endpoint (server-side exchange; an in-cluster URL is fine) |
+| `console.idp.clientId` | `wftctl` | Public client id; `wftctl` is the CLI's fixed client id, so one public client serves Console SSO and `wftctl login` |
+| `console.networkPolicy.idpNamespace` | empty | Namespace of an in-cluster IdP for Console egress; empty = any destination (public IdP) |
+| `console.networkPolicy.idpPort` | `443` | IdP port for the egress policy; use `5556` for Dex |
+
+The IdP redirect URI must be exactly `<console.console.url>/auth/callback`. A
+partial configuration fails the render; see the repository's
+[Identity, SSO, and access](https://github.com/weftplane/weftplane/blob/main/docs/identity.md)
+manual for Dex and Keycloak examples.
 
 ## Exposure (Ingress)
 

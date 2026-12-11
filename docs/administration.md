@@ -15,7 +15,7 @@ Policy references:
 - **Compatibility** — the supported Kubernetes window is N-2 minor
   versions (currently 1.33–1.35); the component set and protocol pins for
   this release are listed in [Installation §1.1](installation.md#11-component-versions-current-release-set)
-  and in the [v1.2.0 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.0).
+  and in the [v1.2.1 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.1).
 - **Deprecation** — deprecations get at least two minor releases of
   notice; breaking changes require a major version (§D13 of the
   [platform design record](design/design-platform.md)). REST APIs are
@@ -33,7 +33,7 @@ model and tool traffic, and metering the result.
 
 | Component | Chart (`oci://ghcr.io/weftplane/<chart>`) | Version | Role |
 |---|---|---|---|
-| Umbrella | `weftplane` | 1.2.0 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
+| Umbrella | `weftplane` | 1.2.1 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
 | Core | `weftplane-core` | 1.0.6 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
 | Registry | `weftplane-registry` | 1.0.2 | Artifact storage (OCI), search, curation, referral validation |
 | Operator | `weftplane-operator` | 1.0.2 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
@@ -41,7 +41,7 @@ model and tool traffic, and metering the result.
 | Fleet | `weftplane-fleet` | 1.0.3 | Multi-cluster placement and staged rollouts with abort |
 | Gateway | `weftplane-gateway` | 1.0.1 | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
 | Lens | `weftplane-lens` | 1.0.1 | Usage/telemetry ingest and query API |
-| Console | `weftplane-console` | 1.0.6 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
+| Console | `weftplane-console` | 1.0.7 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
 | Studio | `weftplane-studio` | 1.0.1 | Agent authoring studio (drafts, evalsets, runs, grading) — optional, **disabled by default**, no deploy/inference critical path |
 | Agent | `weftplane-agent` | 1.0.3 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
 
@@ -134,10 +134,10 @@ restrict them at the edge.
 - **An OIDC issuer** (recommended, not required). Without one, OIDC
   login is unavailable but bootstrap and API-token authentication still
   work — see §6.1.
-- **`wftctl` 1.0.4** — the CLI release matching this chart, from the
+- **`wftctl` 1.0.5** — the CLI release matching this chart, from the
   [weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases)
   (multi-platform archives with SHA-256 checksums) or
-  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.4`.
+  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.5`.
   `wftctl version` must print a release number — a
   binary printing `dev` is not a release build.
 - **Sizing baseline** (single-cluster topology, from the platform design
@@ -321,7 +321,7 @@ install starts with none — add provider keys before runs can infer.
 Charts and images live in the same GHCR org but in different tag
 spaces — this trips everyone eventually:
 
-- **Charts use bare semver:** `--version 1.2.0` for the umbrella, `1.0.6`
+- **Charts use bare semver:** `--version 1.2.1` for the umbrella, `1.0.6`
   for Core, and so on. Chart package names are the full repository names
   (`weftplane-core`, …, `weftplane-console`, `weftplane-studio`); the Lens
   chart is `weftplane-lens`. Components version independently — the current
@@ -329,7 +329,7 @@ spaces — this trips everyone eventually:
 - **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.6`. Never
   pull an image at bare `1.0.6` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.6`); `weftplane-console` is the chart
+  (`ghcr.io/weftplane/console:v1.0.7`); `weftplane-console` is the chart
   only. The Studio chart 1.0.1's default image tag is `v1.0.0` — the
   Studio image has no `v1.0.1`.
 
@@ -338,7 +338,7 @@ All images are multi-arch (linux/amd64 + linux/arm64).
 ### 4.2 One-command install
 
 ```sh
-helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
   -n weftplane-system --create-namespace
 ```
 
@@ -518,7 +518,9 @@ Several values depend on the namespace — see §4.3.
 - `config.fleetURL: https://weftplane-fleet:9443` — TLS only; Core refuses
   a plaintext Fleet URL in-cluster.
 - `config.idpIssuer` empty leaves OIDC routes at 503 (`oidc-unconfigured`);
-  bootstrap and API-token auth still work.
+  bootstrap and API-token auth still work. `config.idpAudience` defaults to
+  `wftctl`; it must match the ID-token audience, and the CLI's client id is
+  fixed at `wftctl` ([Identity](identity.md)).
 - `config.policyEnforced` empty by default; set it as the **string**
   `"false"` for the standalone bypass (a bare `--set` boolean renders no env
   var — a silent no-op).
@@ -592,13 +594,17 @@ Several values depend on the namespace — see §4.3.
   Ingress posture. For TLS production, set `cookieSecure: "1"` and
   `csp.upgradeInsecureRequests: true`; leave pickup enabled or configure the
   `idp` block for OIDC.
+- `idp.authorizeUrl` / `idp.tokenUrl` / `idp.clientId` enable browser SSO
+  (authorization code + PKCE); all three must be set together, and the IdP
+  redirect URI must be exactly `<console.url>/auth/callback`.
 - `lens.queryUrl` empty means `/v1/lens/*` endpoints return 503; set it to
   `http://lens-api:9443` with `lens.queryTokenSecret` and
   `lens.egressNamespace=weftplane-system` to enable Lens.
 - `service.type: ClusterIP`; `ingress.enabled: false` because the umbrella
   owns the Ingress resources.
 - `networkPolicy.profile: core`, `coreNamespace: weftplane-system`,
-  `corePort: 8081`.
+  `corePort: 8081`; `idpNamespace` empty means any IdP destination, and
+  `idpPort` defaults to 443 (set `weftplane-system`/`5556` for Dex).
 
 **Studio (`studio.*`) — optional**
 
@@ -731,11 +737,23 @@ The platform's internal conventions:
 
 ### 5.2 Identity and access
 
-- **OIDC.** Set `core.config.idpIssuer` (and optionally
-  `core.config.idpAudience`, default `weftplane-core`). Without an issuer,
-  OIDC routes return 503 but bootstrap and API-token auth keep working.
-  `wftctl login` performs the OIDC device flow; `wftctl login
-  --bootstrap-token` covers first-run onboarding (§6.1).
+- **OIDC.** Core is a pure relying party: `core.config.idpIssuer` is the
+  exact `iss` Core accepts, and Core fetches
+  `<issuer>/.well-known/openid-configuration` plus JWKS from it, so the issuer
+  must be reachable from Core. `core.config.idpAudience` (default `wftctl`) is
+  the audience the ID token's `aud` must contain; with Dex, `aud` is the client
+  id, so the audience equals `console.idp.clientId`. To support both Console
+  SSO and `wftctl login`, register one public client id `wftctl` (the CLI's
+  fixed client id) and set `console.idp.clientId` to it; a Console-only IdP may
+  use any client id as long as the audience matches.
+  Without an issuer, OIDC routes return 503 but bootstrap and API-token auth
+  keep working. `wftctl login` performs the RFC 8628 device flow with client
+  id `wftctl` (`--issuer` overrides the context issuer); the Console uses
+  authorization code + PKCE. The first sign-in JIT-provisions the Core user
+  and syncs the `groups` claim into Core groups (effective at the next login).
+  The full procedure, with Dex and Keycloak examples, is in
+  [Identity, SSO, and access](identity.md). `wftctl login --bootstrap-token`
+  covers first-run onboarding (§6.1).
 - **API tokens.** Tokens carry mandatory expiry — the default is 90
   days, capped at 365.
 - **Deny-by-default.** Every enforcement point (Core API, Gate
@@ -941,8 +959,10 @@ available over REST (`GET`/`POST`/`DELETE`
 
 ### 6.2 Log in
 
-`wftctl login` (OIDC device flow, requires a reachable issuer) or the
-bootstrap path above. Verify with `wftctl whoami`.
+`wftctl login` (OIDC device flow, requires a reachable issuer; set
+`issuer=` in the context or pass `--issuer`) or the bootstrap path above.
+Verify with `wftctl whoami`. Per-user SSO, group sync, and team onboarding
+are covered in [Identity, SSO, and access](identity.md).
 
 ### 6.3 Register a workload cluster
 

@@ -105,7 +105,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   ```sh
   kubectl -n weftplane-system get job weftplane-gate-vwc-cabundle
   kubectl -n weftplane-system logs job/weftplane-gate-vwc-cabundle
-  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
     -n weftplane-system --reuse-values
   ```
 
@@ -318,7 +318,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Cause:** the image tag does not exist publicly. Charts and images live
   in **different tag spaces** — bare `1.0.6` is the chart tag, the image
   tag is `v1.0.6`. Two special cases: the Console **image** package is
-  bare `console` (`ghcr.io/weftplane/console:v1.0.6`), and the Studio image
+  bare `console` (`ghcr.io/weftplane/console:v1.0.7`), and the Studio image
   is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart is 1.0.1; its
   default image tag stays `v1.0.0`).
 - **Fix:** probe the package anonymously, then pin a tag that exists:
@@ -466,7 +466,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Cause:** `wftctl` stores the session in the OS keyring under the service
   name `wftctl` (not the path you invoked, `./wftctl`), and the stored value
   is **wrapped** (`go-keyring-base64:` prefix) — it is not a bearer token.
-  Its access JWT is also short-lived (~15–60 min) regardless.
+  Its access JWT is also short-lived (~15 min) regardless.
 - **Fix:** do not extract or reuse keyring values. `wftctl` refreshes them
   transparently via `POST /v1/auth/sessions/refresh` (rotating refresh
   token, old one valid in a grace window). Confirm the session with

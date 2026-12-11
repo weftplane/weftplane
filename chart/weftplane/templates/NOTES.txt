@@ -43,6 +43,42 @@ Bootstrap token — Core mints it once on first start. It is single-use and
 expires 24 hours after minting:
   kubectl -n {{ .Release.Namespace }} get secret weftplane-core-bootstrap \
     -o jsonpath='{.data.token}' | base64 -d
+{{- if .Values.core.config.idpIssuer }}
+
+OIDC / SSO is enabled:
+  Issuer:   {{ .Values.core.config.idpIssuer }}
+  Audience: {{ .Values.core.config.idpAudience }}
+{{- if and .Values.console.enabled .Values.console.idp.authorizeUrl }}
+
+  Console SSO is on — sign in through the browser at the Console URL. The
+  Console's registered redirect URI must be {{ .Values.console.console.url }}/auth/callback.
+{{- else if .Values.console.enabled }}
+
+  Console SSO is not configured. Enable it by setting console.idp.authorizeUrl,
+  console.idp.tokenUrl, and console.idp.clientId; for an in-cluster IdP also set
+  console.networkPolicy.idpNamespace and console.networkPolicy.idpPort.
+{{- end }}
+
+  The CLI always presents client id `wftctl`; register that public client
+  for CLI login (share it with the Console to use one client for both).
+
+  CLI login:  wftctl login --issuer {{ .Values.core.config.idpIssuer }}
+  The first SSO sign-in JIT-provisions the Core user and syncs the token's
+  `groups` claim into Core groups. New users have no privileges until an admin
+  grants role bindings — see docs/identity.md.
+{{- else }}
+
+OIDC / SSO is disabled (core.config.idpIssuer is empty). Bootstrap-token and
+API-token auth still work.
+{{- if .Values.console.enabled }}
+
+  To enable Console SSO, set core.config.idpIssuer and core.config.idpAudience,
+  plus console.idp.authorizeUrl, console.idp.tokenUrl, and console.idp.clientId.
+  The Console's registered redirect URI must be
+  {{ .Values.console.console.url }}/auth/callback. For an in-cluster IdP also set
+  console.networkPolicy.idpNamespace and console.networkPolicy.idpPort.
+{{- end }}
+{{- end }}
 
 First run — CLI (recommended):
 {{- if .Values.ingress.enabled }}
@@ -64,7 +100,13 @@ First run — CLI (recommended):
        wftctl whoami
 
 First run — Console alternative (use one path, not both):
-{{- if and .Values.console.enabled .Values.ingress.enabled }}
+{{- if and .Values.console.enabled .Values.console.idp.authorizeUrl }}
+  Console SSO is enabled: open the Console URL above and sign in with your IdP
+  account instead of redeeming the bootstrap token. The bootstrap token remains
+  for the CLI/API first run.
+  The first sign-in JIT-provisions your Core user and syncs IdP groups; new
+  users have no privileges until an admin grants role bindings (docs/identity.md).
+{{- else if and .Values.console.enabled .Values.ingress.enabled }}
   Open the Console URL above and redeem the same token in the Session pickup
   form. The token is single-use, so redeeming it here burns it — do not also
   run `wftctl login --bootstrap-token`.
@@ -75,9 +117,11 @@ First run — Console alternative (use one path, not both):
 {{- else }}
   The Console is disabled in this release; use the CLI path above.
 {{- end }}
+{{- if and .Values.console.enabled (not .Values.console.idp.authorizeUrl) }}
   With Core 1.0.6 and later, the Console pickup also provisions the default
   workspace, project, and admin binding. On older Core it only opens a session,
   and you must create the workspace and project yourself.
+{{- end }}
 
 Workload clusters (Agent):
   Register a cluster, then install the Agent into its namespace:
