@@ -69,7 +69,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ### Installing `wftctl`
 
-`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2): download the archive for your platform (`wftctl_1.0.2_Darwin_arm64.tar.gz`, `wftctl_1.0.2_Darwin_x86_64.tar.gz`, `wftctl_1.0.2_Linux_arm64.tar.gz`, `wftctl_1.0.2_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.2`. `wftctl version` must print `1.0.2` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
+`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.3 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.3): download the archive for your platform (`wftctl_1.0.3_Darwin_arm64.tar.gz`, `wftctl_1.0.3_Darwin_x86_64.tar.gz`, `wftctl_1.0.3_Linux_arm64.tar.gz`, `wftctl_1.0.3_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.3`. `wftctl version` must print `1.0.3` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
 
 ### Tag semantics — read this first
 
@@ -147,32 +147,43 @@ On a fresh install, **Core mints a single-use, 24-hour admin token** (`wfp_boot_
 
 ```sh
 kubectl -n weftplane-system get secret weftplane-core-bootstrap \
-  -o jsonpath='{.data.token}' | base64 -d   # single use, 24h TTL
-wftctl login --bootstrap-token               # token is read at the no-echo prompt
-                                             # (or: wftctl login --bootstrap-token < token.txt)
-                                             # then create real users/service accounts
+  -o jsonpath='{.data.token}' | base64 -d | wftctl login --bootstrap-token
+wftctl whoami
 ```
 
-The Console's **Session pickup** form accepts the same token. The token is
-single-use — pick one redemption path. The bootstrap session is
-platform-admin scoped but a fresh install has **no workspace yet**: create the
-first workspace, project, and role bindings after redemption (the CLI
-checklist prints the commands).
+`login` runs the bootstrap checklist — workspace `default`, project
+`default`, and a workspace-admin binding — and prints report lines such as
+`workspace default: created` (it does not print commands). It stores a
+refreshable session in the OS keyring. The Console's **Session pickup** form
+accepts the same token; the token is single-use — pick one redemption path.
+With Core 1.0.6 and later the Console pickup and raw REST redemption
+provision the same defaults (pass `"provision": false` to the raw REST call
+to skip the checklist).
 
 GitOps alternative: stage your own token in a Secret and point Core's chart at it via `core.bootstrap.existingSecret` — same single-use burn semantics.
 
 Before agent CRs are admitted, map the Kubernetes principal (`system:admin`,
-`kubernetes-admin`, `kind-kind`, …) to a Core **user** in
-`iam.k8s_identity_mappings`; an unmapped write is denied fail-closed with
-`gate.baseline.identity-mapped`. v1.0.x has no REST endpoint for mappings —
-the SQL recipe and cautions are in [Installation §9](https://weftplane.github.io/weftplane/installation/#map-kubernetes-identities-required-before-agent-crs-are-admitted).
+`kubernetes-admin`, `kind-kind`, …) to a Core **user**:
+
+```sh
+wftctl cluster map-identity --cluster <cluster-name> \
+  --principal <k8s-principal> --user-id <user-uuid>
+```
+
+`--user-id` takes the Core user **UUID** from `wftctl whoami` →
+`principal.id` (not a username; `--user` is an alias); mappings are
+principal→user, not principal→platform-role. An unmapped write is denied
+fail-closed with `gate.baseline.identity-mapped`. The same mappings are
+exposed over REST (`GET`/`POST`/`DELETE`
+`/v1/clusters/{name}/identity_mappings`); the SQL fallback and cautions are
+in [Installation §8](https://weftplane.github.io/weftplane/installation/#map-kubernetes-identities-required-before-agent-crs-are-admitted).
 
 ### Smoke checks
 
 ```sh
 kubectl get crds | grep agents.weftplane.io   # 9 kinds present (incl. mcpartifacts, sandboxruns)
 kubectl -n weftplane-system get pods          # all Running/Ready
-wftctl version                                # 1.0.2, contract c10-v1
+wftctl version                                # 1.0.3, contract c10-v1
 wftctl login && wftctl whoami
 wftctl search agent <query>                   # catalog search via Core's registry proxy
 ```
@@ -215,7 +226,7 @@ There is no dedicated offline-bundle tooling published in the current release �
 
 **Status: production-ready.** Weftplane v1.2.0 (released 2026-12-11; v1.0.0 GA 2026-11-27) is validated end-to-end: air-gapped offline install, the one-command umbrella chart, durable Postgres-backed datastores, and a full agent lifecycle proof — workspace → definition → publish → policy gate → sandboxed run → dual-grader evaluation (LLM judge + JSON schema) → per-grader run leases → results and transcripts persisted → clean teardown. Platform REST APIs are stable at `/v1`; the `agents.weftplane.io` CRDs are `v1alpha1`.
 
-v1.1.0 (2026-12-10) makes the umbrella chart the supported install: one Helm release deploys the full stack with an embedded PostgreSQL datastore, an embedded OCI registry, automatic secret bootstrap, an automatic database contract, and Ingress exposure on by default (no NodePorts). It composes the current component set — core 1.0.5, gate 1.0.4, gateway 1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.5, fleet 1.0.2, operator 1.0.2, and the vendored Studio 1.0.1 (disabled by default).
+v1.1.0 (2026-12-10) makes the umbrella chart the supported install: one Helm release deploys the full stack with an embedded PostgreSQL datastore, an embedded OCI registry, automatic secret bootstrap, an automatic database contract, and Ingress exposure on by default (no NodePorts). It composes the current component set — core 1.0.6, gate 1.0.5, gateway 1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.6, fleet 1.0.2, operator 1.0.2, and the vendored Studio 1.0.1 (disabled by default).
 
 Known gaps, stated so you can plan around them (full list in [docs/administration.md §8](docs/administration.md)):
 

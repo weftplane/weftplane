@@ -18,7 +18,7 @@ day-2 operations, use [Installation](installation.md) and
   or plan to port-forward instead.
 - A default StorageClass for the embedded datastores' PVCs.
 - Anonymous access to `ghcr.io/weftplane`.
-- `wftctl` on your `PATH` (the CLI release matching the platform), and
+- `wftctl` 1.0.3 on your `PATH`, and
   `kubectl` pointed at the target cluster.
 
 ## 1. Install
@@ -118,16 +118,17 @@ needs the platform-admin session to register a cluster.
 
 ```sh
 wftctl cluster register --name <cluster> --namespace <ns>
-wftctl agent install
+wftctl agent install --cluster <cluster> --namespace <ns>
 ```
 
 `cluster register` creates the cluster record and a single-use `wfp_abt_`
 agent-bootstrap token, and stages the token in the target namespace.
 `agent install` installs the Agent chart with the hub endpoint, the platform
-CA, the required egress CIDRs, and the credential StorageClass. If you install
-the chart directly instead, pass every required value — `hub.endpoint`,
-`cluster.name`, `networkPolicy.apiserverCidr`, `networkPolicy.hubCidr`,
-`credentials.storageClass`, and `rolebindingNamespaces` — as shown in
+CA, the egress CIDRs, and the credential StorageClass; if the token was
+already burned it rotates it and continues. If you install the chart directly
+instead, `cluster.name` is required and `hub.endpoint` must be set when the
+workload cluster does not run Core — the remaining values are auto-detected
+— as shown in
 [Installation §9](installation.md#9-cluster-registration-and-the-agent).
 
 Before agent CRs are admitted, map the Kubernetes principal Gate will see to
@@ -135,8 +136,11 @@ an active Core user:
 
 ```sh
 wftctl cluster map-identity --cluster <cluster> \
-  --principal <k8s-principal> --user <core-user>
+  --principal <k8s-principal> --user-id <user-uuid>
 ```
+
+`--user-id` takes the Core user UUID from `wftctl whoami` → `principal.id`,
+not a username.
 
 This maps a Kubernetes principal to a **Core user**, not to a platform role.
 An unmapped write is denied at admission with

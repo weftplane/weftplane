@@ -316,9 +316,9 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** kubelet: `failed to fetch anonymous token … 401 Unauthorized`.
 - **Cause:** the image tag does not exist publicly. Charts and images live
-  in **different tag spaces** — bare `1.0.5` is the chart tag, the image
-  tag is `v1.0.5`. Two special cases: the Console **image** package is
-  bare `console` (`ghcr.io/weftplane/console:v1.0.5`), and the Studio image
+  in **different tag spaces** — bare `1.0.6` is the chart tag, the image
+  tag is `v1.0.6`. Two special cases: the Console **image** package is
+  bare `console` (`ghcr.io/weftplane/console:v1.0.6`), and the Studio image
   is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart is 1.0.1; its
   default image tag stays `v1.0.0`).
 - **Fix:** probe the package anonymously, then pin a tag that exists:
@@ -381,9 +381,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
   If it is gone or expired, re-mint through the GitOps path
   (`core.bootstrap.existingSecret` with a `wfp_boot_…` value) and roll
-  Core, or recreate the first-run flow from the Core REST API
-  (`POST /v1/auth/bootstrap/session`). The umbrella does not re-mint a
-  burned token on its own.
+  Core. The umbrella does not re-mint a burned token on its own.
 
 ### 401 everywhere on a token you staged yourself
 
@@ -563,7 +561,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
      so Gate never evaluates and `PolicyCompliant` is never stamped.
      Check `kubectl get validatingwebhookconfigurations
      weftplane-gate-policy.weftplane.io` — absent means upgrade the gate
-     chart to 1.0.4.
+     chart to 1.0.5.
   2. Gate's condition-writer has **no binding**. The umbrella default
      (`conditionWriter.clusterScoped=false`, `namespaces=[]`) renders
      the ClusterRole but binds it nowhere, so Gate can never stamp until
@@ -584,7 +582,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     weftplane-gate-policy.weftplane.io -o yaml` — present, with
     `failurePolicy: Fail` and a non-empty `clientConfig.caBundle`
     (`kubectl get … -o jsonpath='{.webhooks[0].clientConfig.caBundle}' |
-    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.4 (1.0.3
+    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.5 (1.0.3
     first ships the VWC; 1.0.4 adds `sideEffects: NoneOnDryRun`).
   - **Core enforcement-presence probe:** it **always** lists the
     ValidatingWebhookConfigurations and requires one with
@@ -683,13 +681,16 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   ```sh
   K8S_PRINCIPAL=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
   wftctl cluster map-identity --cluster <cluster-name> \
-    --principal "$K8S_PRINCIPAL" --user <core-user>
+    --principal "$K8S_PRINCIPAL" --user-id <user-uuid>
   ```
 
   Mappings map Kubernetes principals to Core **users**, not to platform
-  roles. `--user` must name an active Core user (an `iam.users` row — the FK
-  references `iam.users`, so Core service-account ids are not valid values);
-  take the id from `wftctl whoami` → `principal.id`. Any Kubernetes
+  roles. `--user-id` takes the Core user **UUID** from `wftctl whoami` →
+  `principal.id` (not a username; `--user` is an alias). It must name an
+  active Core user (an `iam.users` row — the FK references `iam.users`, so
+  Core service-account ids are not valid values). The same mappings are
+  available over REST (`GET`/`POST`/`DELETE`
+  `/v1/clusters/{name}/identity_mappings`). Any Kubernetes
   principal string (`system:admin`, `system:serviceaccount:<ns>:<name>`) can
   be mapped; use the principal named in the denial message (`system:admin`
   on RKE2, `kubernetes-admin` on kubeadm, `kind-kind` on kind). A row with
@@ -749,12 +750,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   cert against system roots and reports absent (`curl` rc=60 while
   `curl -k` → 200 is diagnostic evidence only). With `CORE_GATE_URL`
   empty the reachability leg is a TCP dial to the Service endpoint.
-- **Fix:** the umbrella ships Core **1.0.5** and stages
+- **Fix:** the umbrella ships Core **1.0.6** and stages
   `CORE_GATE_CA` in `core-spoke-clients` via the secret-bootstrap hook;
   verify the Secret carries `CORE_GATE_CA` and that Core was rolled after
   any manual change (a Secret change needs a Core pod restart), and check
   the VWC in both modes. On a hand-staged install, upgrade Core to
-  **1.0.5** (chart and image; 1.0.4 fixes the PEM-body trust but not the
+  **1.0.6** (chart and image; 1.0.4 fixes the PEM-body trust but not the
   mounted-path shape). The probe runs at startup and every 5 minutes —
   restart the Core pod or wait after the upgrade.
 
@@ -930,17 +931,20 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   token was minted for. The chart comment describing a fallback read from
   the bootstrap Secret describes an **unimplemented** fallback.
 - **Fix:** set `cluster.name` to the registered name —
-  `wftctl agent install --name <cluster-name>` derives it; for an explicit
+  `wftctl agent install --cluster <cluster-name>` derives it; for an explicit
   chart install use `--set cluster.name=<registered-name>`, byte-identical
   to the `wftctl cluster register --name` value.
 
-### Agent server-side-apply fails `Forbidden` into a `wp-*` namespace
+### Agent server-side-apply fails `Forbidden` into a namespace
 
 - **Symptom:** deliveries into a namespace fail with Forbidden; the agent
   is otherwise healthy.
-- **Cause:** the namespace is not in `rolebindingNamespaces` — the agent
-  never creates RoleBindings itself.
-- **Fix:** `helm upgrade agent --set rolebindingNamespaces={wp-a,wp-b}`.
+- **Cause:** the namespace is not covered by `rolebindingNamespaces`. Agent
+  chart 1.0.3 auto-detects namespaces with the `wp-` prefix; a namespace
+  that does not match needs an explicit entry.
+- **Fix:** `wftctl agent install --cluster <cluster-name> --namespace <ns>
+  --rolebinding-namespaces <ns-a>,<ns-b>` (or
+  `helm upgrade agent --set rolebindingNamespaces={ns-a,ns-b}`).
   The agent's own release namespace is always covered — **do not list it**
   (older charts rendered a second same-named RoleBinding there with a
   different `roleRef`, which server-side-apply rejects over the immutable
@@ -961,11 +965,13 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   bootstrap token fails.
 - **Cause:** the bootstrap token is **single-use** and burned at first
   registration; the issued credential lives only on the PVC.
-- **Fix:** mint a replacement token with
-  `wftctl cluster rotate-token <cluster-name>`, restage `weftplane-bootstrap`
-  in the agent namespace, and reinstall. If the cluster record itself is
-  unusable, `wftctl cluster delete <cluster-name>` (it revokes the agent
-  certificate and all bootstrap tokens), then
+- **Fix:** rotate the token and restage it in one step with
+  `wftctl cluster rotate-token <cluster-name> --namespace <ns>` (it never
+  prints the token), then restart the Agent pod
+  (`kubectl -n <ns> rollout restart deploy/weftplane-agent`) so it
+  re-registers. If the cluster record itself is unusable,
+  `wftctl cluster delete <cluster-name>` (it revokes the agent certificate
+  and all bootstrap tokens), then
   `wftctl cluster register --name <cluster-name> --namespace <ns>` again
   (see [Administration §6.3](administration.md#63-register-a-workload-cluster)).
   Give the credential PVC a StorageClass with a dynamic provisioner so this
@@ -1039,7 +1045,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the cluster list route does not exist.
 - **Cause:** Core < 1.0.3 had no list route.
-- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.5) — the route
+- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.6) — the route
   returns `[{"id","name","status","lastSeen"}]`. On older cores, verify
   the agent via the `iam.clusters` row (`status=connected`, fresh
   `last_seen_at`) and clean Fleet relay logs.

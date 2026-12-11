@@ -82,13 +82,13 @@ First run — Console alternative (use one path, not both):
 Workload clusters (Agent):
   Register a cluster, then install the Agent into its namespace:
     wftctl cluster register --name <cluster> --namespace <ns>
-    wftctl agent install
-  (or install the chart directly with helm and pass the required values —
-  hub.endpoint, cluster.name, the apiserver and hub CIDRs, credentials.storageClass,
-  and rolebindingNamespaces).
+    wftctl agent install --cluster <cluster> --namespace <ns>
+  (or install the chart directly with helm; cluster.name is required, and
+  hub.endpoint must be set when the workload cluster does not run Core —
+  the CIDRs, StorageClass, and rolebindingNamespaces are auto-detected).
   Identity mapping — Kubernetes principals are mapped to Core users, not to
-  platform roles:
-    wftctl cluster map-identity --cluster <cluster> --principal <k8s-principal> --user <core-user>
+  platform roles; --user-id is the Core user UUID from `wftctl whoami`:
+    wftctl cluster map-identity --cluster <cluster> --principal <k8s-principal> --user-id <user-uuid>
   An unmapped principal is denied at admission (gate.baseline.identity-mapped).
 
 Studio:

@@ -129,10 +129,12 @@ gate:
     secretKey: url
   policyClients: sa/gateway
   # Inline policy packs, passed straight through to the Gate subchart as a
-  # JSON string (it renders them as a ConfigMap mounted at
-  # gate.policyPacksFile). Use a values file — --set mangles the JSON.
-  # Packs load at startup: restart Gate after changing them. With no pack,
-  # every matched CREATE/UPDATE is denied by gate.baseline.default-deny.
+  # JSON string. Gate chart 1.0.5 renders them as a ConfigMap named
+  # gate-packs (key packs.json), mounts it at /etc/weftplane-gate/policies,
+  # and sets GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json.
+  # Use a values file — --set mangles the JSON. Packs load at startup; a
+  # checksum annotation rolls the Gate pod on upgrade. With no pack, every
+  # matched CREATE/UPDATE is denied by gate.baseline.default-deny.
   # policyPacks: '[{"name":"allow-demo-definitions","mode":"hard","rules":[{"id":"gate.allow.demo-agentdefinitions","expression":"request.kind == \"AgentDefinition\" && request.namespace == \"wp-demo\"","action":"allow","severity":"info","message":"demo: definitions in wp-demo allowed"}]}]'
   gateServiceAccount: system:serviceaccount:weftplane-system:weftplane-gate
   conditionWriter:

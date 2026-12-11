@@ -2,40 +2,57 @@
 
 Released 2026-12-11. Documentation and first-run experience only: the chart
 version moves to 1.2.0 so the published docs and NOTES match the release;
-no component dependency versions change.
+component dependency pins move separately when the component releases land.
 
 ## Changed
 
 - `NOTES.txt` leads with the CLI first-run path (`wftctl context set` →
   bootstrap token piped to `wftctl login --bootstrap-token` → `wftctl
   whoami`), states the token is single-use with a 24-hour TTL, and presents
-  the Console pickup as an alternative that burns it. With Core 1.0.6+ the
-  Console pickup also provisions the default workspace, project, and admin
-  binding. Workload-cluster guidance now uses `wftctl cluster register`,
-  `wftctl agent install`, and `wftctl cluster map-identity`.
+  the Console pickup as an alternative that burns it. With Core 1.0.6+ every
+  redemption path (CLI, Console pickup, raw REST) provisions the default
+  workspace, project, and admin binding by default. Workload-cluster
+  guidance uses `wftctl cluster register`,
+  `wftctl agent install --cluster`, and `wftctl cluster map-identity`.
 - Quickstart, Installation, Configuration, Administration, and
   Troubleshooting are reorganized around the CLI-first flow: the first-run
   admin precedes cluster registration (so `$WFTCTL_TOKEN` is never used
   before it is defined), registration/install/lifecycle/identity mapping use
   the `wftctl cluster` verbs, plain-HTTP defaults are consistent, and the
   manual REST/psql recipes move to appendices.
-- Gate policy packs can be set inline with `gate.policyPacks` (a JSON
-  string passed through to the Gate subchart); the manual ConfigMap +
-  strategic-patch recipe remains as an appendix for Gate chart 1.0.4.
-- Agent guidance documents `cluster.name` as render-required on agent chart
-  1.0.3+ (1.0.2 rendered, then crash-looped with `cluster_mismatch`), and
-  adds `rolebindingNamespaces` plus CIDR/StorageClass derivation commands.
+- Gate policy packs: inline `gate.policyPacks` is rendered by gate chart
+  1.0.5 as ConfigMap `gate-packs` (key `packs.json`), mounted at
+  `/etc/weftplane-gate/policies` with
+  `GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json`; the upgrade
+  rolls the Gate pod via a checksum annotation. The manual ConfigMap +
+  strategic-patch recipe remains an appendix for gate chart 1.0.4.
+- Agent guidance targets agent 1.0.3: `cluster.name` is render-required;
+  `hub.endpoint` defaults to Core's in-cluster service address; the egress
+  CIDRs, credential StorageClass, and `wp-*` `rolebindingNamespaces` are
+  auto-detected. Remote hubs need `--platform-kubeconfig` and explicit
+  CIDRs.
+- CLI guidance targets `wftctl` 1.0.3: `agent install --cluster` (`--name`
+  alias), `--rolebinding-namespaces`, `--chart-version` (default 1.0.3),
+  `--platform-kubeconfig`, `--print`, and `--from-cluster`; a 409 rotates
+  the token and continues, so register→install is safe.
+  `cluster rotate-token --namespace` restages the Secret and never prints
+  the token; `cluster map-identity --user-id <uuid>` takes the Core user
+  UUID (`--user` alias).
+- Raw REST bootstrap redemption provisions by default on Core 1.0.6 and
+  returns `provisioned`; `"provision": false` skips the checklist. Identity
+  mappings are exposed at `GET`/`POST`/`DELETE`
+  `/v1/clusters/{name}/identity_mappings`; the SQL recipe is a fallback.
 - Troubleshooting corrects OS-keyring guidance (service `wftctl`, values
   wrapped `go-keyring-base64:`, never extracted; verify with `wftctl
   whoami`) and documents the burned-token re-mint path.
 
 ## Notes
 
-- Component set unchanged from 1.1.0: core 1.0.5, gate 1.0.4, gateway
-  1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.5, fleet 1.0.2, operator
-  1.0.2, studio 1.0.1 (vendored), agent 1.0.2.
-- The `wftctl cluster` and `wftctl agent` verbs require a CLI release that
-  ships them; install the CLI release matching this chart.
+- Target component set: core 1.0.6, gate 1.0.5, gateway 1.0.1, lens 1.0.1,
+  registry 1.0.2, console 1.0.6, fleet 1.0.2, operator 1.0.2, studio 1.0.1
+  (vendored), agent 1.0.3, wftctl 1.0.3.
+- The umbrella chart's dependency pins are bumped in a follow-up once those
+  component charts are published.
 
 ---
 
