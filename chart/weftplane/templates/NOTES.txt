@@ -39,19 +39,62 @@ registry: weftplane-registry:8080, gateway: weftplane-gateway:8443), or port-for
   kubectl -n {{ .Release.Namespace }} port-forward svc/weftplane-console 8080:80
 {{- end }}
 
-Bootstrap token (minted once by Core on first start):
-  kubectl -n {{ .Release.Namespace }} get secret weftplane-core-bootstrap -o jsonpath='{.data.token}' | base64 -d
+Bootstrap token — Core mints it once on first start. It is single-use and
+expires 24 hours after minting:
+  kubectl -n {{ .Release.Namespace }} get secret weftplane-core-bootstrap \
+    -o jsonpath='{.data.token}' | base64 -d
 
-First run:
-  1. Open the Console URL above.
-  2. Pick up the bootstrap token: POST /auth/session/pickup with {"kind":"bootstrap","token":"<token>"}
-     (the console login form accepts the token directly).
-  3. Map identities to platform roles — see the identity-mapping documentation.
+First run — CLI (recommended):
+{{- if .Values.ingress.enabled }}
+  1. Point wftctl at Core and choose the default workspace:
+       wftctl context set <ctx> server=http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.core | default (printf "core.%s" .Values.ingress.domain) }} workspace=default
+{{- else }}
+  1. Forward Core's API port and point wftctl at it:
+       kubectl -n {{ .Release.Namespace }} port-forward svc/weftplane-core 8081:8081
+       wftctl context set <ctx> server=http://localhost:8081 workspace=default
+{{- end }}
+  2. Redeem the token. Read it from the Secret and pipe it to stdin, so it
+     never lands in argv or shell history:
+       kubectl -n {{ .Release.Namespace }} get secret weftplane-core-bootstrap \
+         -o jsonpath='{.data.token}' | base64 -d | wftctl login --bootstrap-token
+     login runs the first-run checklist (workspace default, project default,
+     and a workspace-admin binding) and stores a refreshable session in your
+     OS keyring.
+  3. Verify the session:
+       wftctl whoami
+
+First run — Console alternative (use one path, not both):
+{{- if and .Values.console.enabled .Values.ingress.enabled }}
+  Open the Console URL above and redeem the same token in the Session pickup
+  form. The token is single-use, so redeeming it here burns it — do not also
+  run `wftctl login --bootstrap-token`.
+{{- else if .Values.console.enabled }}
+  Port-forward the Console (above), open http://localhost:8080, and redeem the
+  same token in the Session pickup form. The token is single-use, so redeeming
+  it here burns it — do not also run `wftctl login --bootstrap-token`.
+{{- else }}
+  The Console is disabled in this release; use the CLI path above.
+{{- end }}
+  With Core 1.0.6 and later, the Console pickup also provisions the default
+  workspace, project, and admin binding. On older Core it only opens a session,
+  and you must create the workspace and project yourself.
+
+Workload clusters (Agent):
+  Register a cluster, then install the Agent into its namespace:
+    wftctl cluster register --name <cluster> --namespace <ns>
+    wftctl agent install --cluster <cluster> --namespace <ns>
+  (or install the chart directly with helm; cluster.name is required, and
+  hub.endpoint must be set when the workload cluster does not run Core —
+  the CIDRs, StorageClass, and rolebindingNamespaces are auto-detected).
+  Identity mapping — Kubernetes principals are mapped to Core users, not to
+  platform roles; --user-id is the Core user UUID from `wftctl whoami`:
+    wftctl cluster map-identity --cluster <cluster> --principal <k8s-principal> --user-id <user-uuid>
+  An unmapped principal is denied at admission (gate.baseline.identity-mapped).
 
 Studio:
 {{- if .Values.studio.enabled }}
   Studio is enabled and exposed at the studio host above. Its credential
-  provisioning (service principal) requires the first-run admin created in step 2.
+  provisioning (service principal) requires the first-run admin created above.
 {{- else }}
   Studio is disabled by default. After the first-run admin is set up, enable it with:
     helm upgrade {{ .Release.Name }} oci://ghcr.io/weftplane/weftplane --version {{ .Chart.Version }} \

@@ -27,31 +27,32 @@ reference are [Administration](administration.md).
   Log Helm in only for private mirrors.
 - **An OIDC issuer** (recommended, not required). Without one, bootstrap-token
   and API-token auth still work; browser SSO is disabled.
-- **`wftctl` 1.0.2** and **`cosign`** only for artifact/publish flows and
-  cluster-registration smoke checks. The install itself needs neither.
-  `wftctl` is available from the
-  [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2);
+- **`wftctl` 1.0.3** — the CLI release matching this chart (it ships the
+  `context`, `login --bootstrap-token`, `cluster`, and `agent` verbs) — and
+  **`cosign`** for artifact/publish flows. The install itself needs neither.
+  `wftctl` ships as release assets on the
+  [weftplane-cli releases page](https://github.com/weftplane/weftplane-cli/releases);
   `wftctl version` must print a release number (a `dev` build is not a
   release).
 
 ### 1.1 Component versions (current release set)
 
-The umbrella chart **1.1.0** composes the following released components.
-Components version independently; the table is the set chart 1.1.0 was cut
-against.
+The umbrella chart **1.2.0** targets the following released components.
+Components version independently; the table is the set for this release
+train.
 
 | Component | Chart | Image | Default exposure |
 |---|---|---|---|
-| `core` | `weftplane-core` 1.0.5 | `weftplane-core:v1.0.5` | `core.<domain>` → 8081 |
-| `gate` | `weftplane-gate` 1.0.4 | `weftplane-gate:v1.0.4` | internal only (9443) |
+| `core` | `weftplane-core` 1.0.6 | `weftplane-core:v1.0.6` | `core.<domain>` → 8081 |
+| `gate` | `weftplane-gate` 1.0.5 | `weftplane-gate:v1.0.5` | internal only (9443) |
 | `gateway` | `weftplane-gateway` 1.0.1 | `weftplane-gateway:v1.0.1` | `gateway.<domain>` → 8443 |
 | `lens` | `weftplane-lens` 1.0.1 | `weftplane-lens:v1.0.1` | internal only |
 | `registry` | `weftplane-registry` 1.0.2 | `weftplane-registry:v1.0.2` | internal by default; `registry.<domain>` → 8080 when its Ingress is enabled |
-| `console` | `weftplane-console` 1.0.5 | `console:v1.0.5` | `console.<domain>` → 80 |
-| `fleet` | `weftplane-fleet` 1.0.2 | `weftplane-fleet:v1.0.2` | internal only (9443) |
+| `console` | `weftplane-console` 1.0.6 | `console:v1.0.6` | `console.<domain>` → 80 |
+| `fleet` | `weftplane-fleet` 1.0.3 | `weftplane-fleet:v1.0.3` | internal only (9443) |
 | `operator` | `weftplane-operator` 1.0.2 | `weftplane-operator:v1.0.2` | internal only (webhook 9443) |
 | `studio` | `weftplane-studio` 1.0.1 | `weftplane-studio:v1.0.0` | `studio.<domain>` → 9447, **disabled by default** |
-| `agent` | `weftplane-agent` 1.0.2 | `weftplane-agent:v1.0.2` | per workload cluster, not part of the umbrella |
+| `agent` | `weftplane-agent` 1.0.3 | `weftplane-agent:v1.0.3` | per workload cluster, not part of the umbrella |
 
 The umbrella also installs two datastores and two bootstrap hook images:
 `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and
@@ -62,14 +63,14 @@ The umbrella also installs two datastores and two bootstrap hook images:
 
 Charts and images share the GHCR org but use **different tag spaces**:
 
-- **Charts use bare semver:** `--version 1.1.0` for the umbrella,
-  `--version 1.0.5` for core, and so on. Chart package names are the full
+- **Charts use bare semver:** `--version 1.2.0` for the umbrella,
+  `--version 1.0.6` for core, and so on. Chart package names are the full
   repository names (`weftplane-core`, `weftplane-registry`, …), except the
   umbrella itself, which is `weftplane`.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.5`.
-  Never pull an image at a bare `1.0.5` — that tag belongs to the chart.
+- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.6`.
+  Never pull an image at a bare `1.0.6` — that tag belongs to the chart.
 - Two naming exceptions: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.5`); the Studio chart 1.0.1's default
+  (`ghcr.io/weftplane/console:v1.0.6`); the Studio chart 1.0.1's default
   image tag is `v1.0.0` (there is no `v1.0.1` Studio image).
 
 ## 2. Datastore provisioning
@@ -150,7 +151,7 @@ and point the bootstrap hook at the external admin:
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.1.0 -n weftplane-system --create-namespace \
+  --version 1.2.0 -n weftplane-system --create-namespace \
   --set postgresql.enabled=false \
   --set externalDatabase.enabled=true \
   --set externalDatabase.host=my-db.example.com \
@@ -184,7 +185,7 @@ and [§4.2 OCI backend](appendix-datastore.md#42-oci-distribution-backend-bcrypt
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.1.0 -n weftplane-system --create-namespace
+  --version 1.2.0 -n weftplane-system --create-namespace
 ```
 
 The release name is `weftplane` and the documented namespace is
@@ -311,7 +312,7 @@ To reuse a pre-provisioned CA, create a Secret holding `ca.crt` and
 kubectl -n weftplane-system create secret generic weftplane-platform-ca \
   --from-file=ca.crt=ca.crt --from-file=ca.key=ca.key
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.1.0 -n weftplane-system --create-namespace \
+  --version 1.2.0 -n weftplane-system --create-namespace \
   --set bootstrap.secretBootstrap.platformCASecret=weftplane-platform-ca
 ```
 
@@ -378,7 +379,7 @@ running database.
 | `studio-db` | `url` | db-bootstrap (only when studio enabled) | Studio DSN |
 
 `weftplane-core-bootstrap` (key `token`) is created by **Core itself** on
-first start, not by a hook ([§9](#9-first-run-admin)).
+first start, not by a hook ([§8](#8-first-run-admin)).
 
 ### 5.2 Bringing your own Secrets
 
@@ -455,7 +456,7 @@ kubectl get validatingwebhookconfiguration weftplane-gate-policy.weftplane.io \
   -o jsonpath='{.webhooks[0].clientConfig.caBundle}' | wc -c   # > 0
 ```
 
-Gate 1.0.4 declares `sideEffects: NoneOnDryRun` and writes nothing on
+Gate 1.0.5 declares `sideEffects: NoneOnDryRun` and writes nothing on
 server-side dry runs.
 
 ### 6.3 Operator
@@ -580,7 +581,7 @@ TLS ingress, set `console.cookieSecure=1` and (optionally)
 
 Studio is **disabled by default** because its service-principal credential
 requires the first-run admin to exist. Enable it after
-[§9](#9-first-run-admin):
+[§8](#8-first-run-admin):
 
 1. Create a Core service account in the target workspace, bind it
    `publisher` (and `author` when the executor is enabled), and mint an API
@@ -603,7 +604,7 @@ requires the first-run admin to exist. Enable it after
 
    ```sh
    helm upgrade weftplane oci://ghcr.io/weftplane/weftplane \
-     --version 1.1.0 -n weftplane-system --reuse-values \
+     --version 1.2.0 -n weftplane-system --reuse-values \
      --set studio.enabled=true \
      --set studio.networkPolicy.probeCIDR=<node-or-pod-cidr>
    ```
@@ -703,84 +704,9 @@ on another component. Do not `kubectl patch` a Service's type: the later
 Ingress targets 8081; workload agents dial Core's **9443** listener, which
 must be exposed as a **TLS-passthrough** Ingress or load balancer that does
 not terminate TLS — the Agent verifies Core's serving certificate
-([§8](#8-cluster-registration-and-the-agent)).
+([§9](#9-cluster-registration-and-the-agent)).
 
-## 8. Cluster registration and the Agent
-
-Workload clusters are attached from the management plane. Register first —
-the Agent needs the bootstrap token and the hub CA before install.
-
-1. **Register** (Platform-admin scope). This creates the cluster and a
-   single-use `wfp_abt_` agent-bootstrap token in one transaction:
-
-   ```sh
-   curl -X POST https://<core-address>/v1/clusters \
-     -H "Authorization: Bearer $WFTCTL_TOKEN" \
-     -H 'Content-Type: application/json' \
-     -d '{"name":"<cluster-name>"}'
-   # {"id":"…","name":"<cluster-name>","status":"registered","bootstrapToken":"wfp_abt_…"}
-   ```
-
-2. **Stage the token** in the target namespace (key `token`, no trailing
-   newline):
-
-   ```sh
-   printf '%s' '<bootstrapToken-from-response>' > bootstrap-token.txt
-   kubectl create namespace wp-prod
-   kubectl -n wp-prod create secret generic weftplane-bootstrap \
-     --from-file=token=bootstrap-token.txt
-   ```
-
-3. **Distribute the hub CA.** The generated platform CA is in Secret
-   `weftplane-platform-ca` (key `ca.crt`) in the release namespace. Copy
-   it into the target namespace as a ConfigMap:
-
-   ```sh
-   kubectl -n weftplane-system get secret weftplane-platform-ca \
-     -o jsonpath='{.data.ca\.crt}' | base64 -d > platform-ca.crt
-   kubectl -n wp-prod create configmap weftplane-platform-ca \
-     --from-file=ca.crt=platform-ca.crt
-   ```
-
-4. **Install the Agent** in the workload cluster:
-
-   ```sh
-   helm install agent oci://ghcr.io/weftplane/weftplane-agent \
-     --version 1.0.2 -n wp-prod \
-     --set hub.endpoint=<core-host>:9443 \
-     --set cluster.name=<cluster-name> \
-     --set networkPolicy.apiserverCidr=<apiserver-cidr> \
-     --set networkPolicy.hubCidr=<hub-cidr> \
-     --set credentials.storageClass=<storage-class>
-   ```
-
-   | Value | Default | Notes |
-   |---|---|---|
-   | `hub.endpoint` | required | Core's 9443, via TLS-passthrough exposure |
-   | `cluster.name` | required | Byte-identical to the registered name; a mismatch crash-loops `cluster_mismatch` |
-   | `networkPolicy.apiserverCidr` / `.hubCidr` | required | Pinned egress is the default posture |
-   | `cluster.bootstrapSecretRef` | `weftplane-bootstrap` / `token` | The staged token |
-   | `hub.ca.configMapRef` | `weftplane-platform-ca` / `ca.crt` | The staged CA |
-   | `credentials.storageClass` | cluster default | A dynamic provisioner is required — the credential cannot be re-issued after the token burns |
-   | `rolebindingNamespaces` | `[]` | Every other `wp-*` namespace that receives delivered work; do not list the release namespace |
-
-5. **Verify** the connection — the cluster flips to `connected` with a fresh
-   `lastSeen` once the control stream is up:
-
-   ```sh
-   kubectl -n wp-prod rollout status deploy/weftplane-agent
-   kubectl -n wp-prod logs deploy/weftplane-agent | grep 'control stream'
-   curl -H "Authorization: Bearer $WFTCTL_TOKEN" https://<core-address>/v1/clusters
-   # [{"id":"…","name":"<cluster-name>","status":"connected","lastSeen":"…"}]
-   ```
-
-The bootstrap token burns at first registration. There is no cluster delete
-or deregister API in the current release: re-register under a **new**
-cluster name, and decommission by removing the cluster's rows from Core's
-datastore. New receiving `wp-*` namespaces require a chart upgrade
-(`rolebindingNamespaces` is install-time).
-
-## 9. First-run admin
+## 8. First-run admin
 
 On a fresh install, **Core mints a single-use, 24-hour admin token**
 (`wfp_boot_` prefix, 256-bit, stored hash-only) and writes the plaintext
@@ -793,42 +719,42 @@ kubectl -n weftplane-system get secret weftplane-core-bootstrap \
 
 The bootstrap identity is granted the platform `admin` role at redemption.
 
-**Console pickup.** The umbrella enables session pickup
-(`console.pickupDisabled="0"`). Open the Console, paste the token into the
-**Session pickup** form, and choose **Sign in with bootstrap token**. The
-same pickup is available over the API; the response carries the session's
-`accessToken` and its `principal`:
+**CLI path (recommended).** Point `wftctl` at Core, then redeem the token
+from stdin — it is never taken as a command-line argument:
 
 ```sh
-# Read the token into a 0600 file and build the request body from it, so the
-# token never appears in argv or shell history:
+wftctl context set <ctx> server=http://core.weftplane.local workspace=default
 kubectl -n weftplane-system get secret weftplane-core-bootstrap \
-  -o jsonpath='{.data.token}' | base64 -d > boot-token.txt
-chmod 600 boot-token.txt
-python3 -c 'import json,sys;print(json.dumps({"kind":"bootstrap","token":open(sys.argv[1]).read().strip()}))' boot-token.txt > pickup.json
-curl -s -X POST http://console.weftplane.local/auth/session/pickup \
-  -H 'Content-Type: application/json' -H 'x-weftplane-console: 1' \
-  --data @pickup.json
-rm -f boot-token.txt pickup.json
-# {"accessToken":"…","expiresAt":"…","principal":{"type":"user","id":"<user-uuid>",…}}
+  -o jsonpath='{.data.token}' | base64 -d | wftctl login --bootstrap-token
 ```
+
+`login` reads the token at a no-echo prompt when stdin is a terminal (or from
+stdin as piped above), redeems it through Core's
+`POST /v1/auth/bootstrap/session`, runs the bootstrap checklist through Core
+REST — creating (or adopting) workspace `default`, project `default`, and a
+workspace-admin binding for the session's own principal — and stores a
+refreshable session in the OS keyring. Verify with `wftctl whoami`. The token
+is single-use: pick one redemption path.
+
+**Console alternative.** The umbrella enables session pickup
+(`console.pickupDisabled="0"`). Open the Console, paste the token into the
+**Session pickup** form, and choose **Sign in with bootstrap token**. The
+token is **single-use**: redeeming it in the Console burns it, so do not also
+run `wftctl login --bootstrap-token`. With Core 1.0.6 and later the Console
+pickup also provisions the default workspace, project, and admin binding; on
+older Core it only opens a session, and you must create them yourself
+([Configuration §1](configuration.md#1-workspaces-projects-and-roles)).
 
 This `http://console.weftplane.local` path is the **local/demo** default
 (plain-HTTP ingress). The token grants platform admin: for anything
 non-disposable, enable `ingress.tls.enabled=true` or port-forward the Console
 to `localhost` before redeeming, and keep the token out of argv (as above).
 
-The token is **single-use**: use either the Console form or the API call,
-never both. The Console's BFF forwards the token verbatim to Core's
-`POST /v1/auth/bootstrap/session`; the Core response's access token is
-short-lived and can be refreshed.
-
-**CLI alternative.** `wftctl login --bootstrap-token` reads the token at a
-no-echo prompt (or stdin), redeems it, runs the workspace/project/admin
-checklist, and stores a refreshable session in the OS keyring. It is also
-single-use — pick one redemption path. Day-1 workspace, project, and role
-setup after a Console pickup is in
-[Configuration §1](configuration.md#1-workspaces-projects-and-roles).
+The raw REST redemption (`POST /v1/auth/bootstrap/session` with
+`{"token":"…","client":"cli"}`) returns a short-lived access token instead of
+a keyring session. On Core 1.0.6 and later it provisions by default like the
+other paths and returns `provisioned`; pass `"provision": false` to skip the
+checklist. Use it only for scripted onboarding.
 
 ### Map Kubernetes identities (required before agent CRs are admitted)
 
@@ -839,55 +765,187 @@ Gate resolves each admission request's Kubernetes identity through Core
 admission webhook "policy.weftplane.io" denied the request: denied by baseline: gate.baseline.identity-mapped (admission identity "system:admin" not resolved via the Core mapping)
 ```
 
-v1.0.x Core has **no REST or CLI endpoint** for these mappings — an
-administrator inserts the row directly in Postgres. Schema `iam`, table
-`k8s_identity_mappings`, primary key `(cluster_name, k8s_principal)`,
-columns `principal_id uuid references iam.users(id)` and
-`created_by uuid not null`.
+Map the Kubernetes principal Gate will see to an active Core user:
 
-- `principal_id` **must be an active Core USER** (an `iam.users` row) — the
-  FK references `iam.users`, so Core service-account ids are not valid
-  values. Take the id from the pickup response's `principal.id`, from
-  `GET /v1/whoami` → `principal.id`, or from the `iam.users` table.
+```sh
+K8S_PRINCIPAL=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
+
+wftctl cluster map-identity --cluster <cluster-name> \
+  --principal "$K8S_PRINCIPAL" --user-id <user-uuid>
+```
+
+Mappings map Kubernetes principals to Core **users**, not to platform roles.
+`--user-id` takes the Core user **UUID** from `wftctl whoami` →
+`principal.id` (not a username; `--user` is an alias). It must name an active
+Core user (an `iam.users` row): the FK references `iam.users`, so Core
+service-account ids are not valid values. The same mappings are available over
+REST (`GET`/`POST`/`DELETE` `/v1/clusters/{name}/identity_mappings`).
+
 - Any Kubernetes principal string (`system:admin`,
-  `system:serviceaccount:<ns>:<name>`) can be mapped. Use the principal
-  named in the denial message (`system:admin` on RKE2,
-  `kubernetes-admin` on kubeadm, `kind-kind` on kind).
+  `system:serviceaccount:<ns>:<name>`) can be mapped. Use the principal named
+  in the denial message (`system:admin` on RKE2, `kubernetes-admin` on kubeadm,
+  `kind-kind` on kind).
 - A row with `principal_id` NULL is an **explicit deny**: it wins for that
   principal across all clusters, even when another row would resolve an
   active user.
+- Do not map a broad principal (`system:admin`, cluster-admin) to a Core user
+  unless that is genuinely intended: anyone who can assume the principal
+  inherits that user's platform RBAC. Prefer a dedicated service account per
+  automation identity.
+- The admission wire contract carries **no cluster name**, so mapping the same
+  Kubernetes principal to distinct users on different clusters is ambiguous and
+  fails closed — use distinct principal strings per cluster if you need that.
 
-On the embedded datastore:
+**Manual fallback (no CLI).** If `wftctl` is unavailable, insert the row in
+Postgres. On the embedded datastore:
 
 ```sh
-# The admin user id (the first-run bootstrap user), if you did not keep it
-# from the pickup response.
-kubectl -n weftplane-system exec statefulset/weftplane-postgres -- \
+# The admin user id (the first-run bootstrap user).
+USER_ID=$(kubectl -n weftplane-system exec statefulset/weftplane-postgres -- \
   psql -U postgres -d weftplane -Atc \
-  "select id from iam.users where subject = 'bootstrap-admin';"
+  "select id from iam.users where subject = 'bootstrap-admin';")
 
 kubectl -n weftplane-system exec statefulset/weftplane-postgres -- \
   psql -U postgres -d weftplane -c \
   "insert into iam.k8s_identity_mappings (cluster_name,k8s_principal,principal_id,created_by) values ('<cluster-name>','<k8s-principal>','<user-uuid>','<user-uuid>') on conflict (cluster_name,k8s_principal) do update set principal_id=excluded.principal_id;"
 ```
 
-Three cautions:
+A direct DB write **bypasses Core's audit trail** — record who granted the
+mapping and why. `on conflict … do update` reassigns an existing mapping
+silently; `select` first if the principal may already be mapped. Quote
+substituted values (or use `psql -v`).
 
-- `psql -U postgres` inside the container uses the local socket and is a
-  superuser connection. The owning application role `wp_core` can also
-  insert into `iam.*`; prefer it where you have its credential. A direct DB
-  write **bypasses Core's audit trail** — record who granted the mapping and
-  why.
-- Do not map a broad principal (`system:admin`, cluster-admin) to a Core
-  user unless that is genuinely intended: anyone who can assume the
-  principal inherits that user's platform RBAC. Prefer a dedicated service
-  account per automation identity.
-- `on conflict … do update` **reassigns** an existing mapping silently;
-  `select` first if the principal may already be mapped. Quote substituted
-  values (or use `psql -v`). The admission wire contract carries **no
-  cluster name**, so mapping the same Kubernetes principal to distinct users
-  on different clusters is ambiguous and fails closed — use distinct
-  principal strings per cluster if you need that.
+## 9. Cluster registration and the Agent
+
+Workload clusters are attached from the management plane. Complete the
+first-run login in [§8](#8-first-run-admin) first: `wftctl cluster register`
+needs the platform-admin session.
+
+1. **Register the cluster** (Platform-admin scope). This creates the cluster
+   record and a single-use `wfp_abt_` agent-bootstrap token in one
+   transaction, and stages the token in the target namespace:
+
+   ```sh
+   wftctl cluster register --name <cluster-name> --namespace <ns>
+   ```
+
+   The cluster name must be byte-identical to the `cluster.name` you pass to
+   the Agent chart. If the token burns before the Agent installs,
+   `wftctl agent install` rotates it and continues (the 409 path), and
+   `wftctl cluster rotate-token` restages a replacement later.
+
+2. **Agent values.** Agent chart 1.0.3 derives most values itself:
+   `hub.endpoint` defaults to Core's in-cluster service address, and the
+   egress CIDRs, credential StorageClass, and `wp-*`
+   `rolebindingNamespaces` are auto-detected. The hub CA is Core's serving
+   CA: `wftctl agent install` copies `ca.crt` from the management cluster's
+   `weftplane-platform-ca` Secret into a ConfigMap named
+   `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace. Derive
+   the values by hand only when auto-detection cannot — for example a
+   workload cluster that does not run Core:
+
+   ```sh
+   # Control-plane node InternalIP, as an apiserver CIDR /32:
+   kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}'
+   # The apiserver port (443 on a Service front end; 6443 post-DNAT on many CNIs):
+   kubectl get endpoints kubernetes -o jsonpath='{.subsets[0].ports[0].port}{"\n"}'
+   # Pod CIDR(s), for a hub/pod-network peer CIDR:
+   kubectl get nodes -o jsonpath='{range .items[*]}{.spec.podCIDR}{"\n"}{end}'
+   # Default StorageClass (the credential PVC needs a dynamic provisioner):
+   kubectl get storageclass -o jsonpath='{range .items[?(@.metadata.annotations.storageclass\.kubernetes\.io/is-default-class=="true")]}{.metadata.name}{"\n"}{end}'
+   ```
+
+   The hub CA is Core's serving CA: copy `ca.crt` from the management
+   cluster's `weftplane-platform-ca` Secret into a ConfigMap named
+   `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace:
+
+   ```sh
+   kubectl -n weftplane-system get secret weftplane-platform-ca \
+     -o jsonpath='{.data.ca\.crt}' | base64 -d > platform-ca.crt
+   kubectl -n <ns> create configmap weftplane-platform-ca \
+     --from-file=ca.crt=platform-ca.crt
+   rm -f platform-ca.crt
+   ```
+
+   From a remote hub cluster, pass `--platform-kubeconfig <path>` so the CLI
+   can reach the management plane, and pass `--hub-cidr`/`--apiserver-cidr`
+   explicitly if the workload cluster cannot infer them; pre-stage the CA
+   with the recipe above.
+
+3. **Install the Agent** in the workload cluster. The CLI wrapper derives the
+   values and runs the chart:
+
+   ```sh
+   wftctl agent install --cluster <cluster-name> --namespace <ns>
+   ```
+
+   `--name` is an alias for `--cluster`; `--chart-version` defaults to 1.0.3;
+   `--rolebinding-namespaces` overrides the auto-detected `wp-*` namespaces.
+   If the bootstrap token is already burned (409), the command rotates it and
+   continues, so register→install is safe. From a remote hub cluster add
+   `--platform-kubeconfig` (and explicit CIDRs) as above. Or install the
+   chart explicitly:
+
+   ```sh
+   helm install agent oci://ghcr.io/weftplane/weftplane-agent \
+     --version 1.0.3 -n <ns> \
+     --set cluster.name=<cluster-name> \
+     --set hub.endpoint=<core-host>:9443 \
+     --set networkPolicy.apiserverCidr=<apiserver-cidr> \
+     --set networkPolicy.hubCidr=<hub-cidr> \
+     --set rolebindingNamespaces={wp-ns-1,wp-ns-2}
+   ```
+
+   | Value | Default | Notes |
+   |---|---|---|
+   | `hub.endpoint` | Core's in-cluster service address | Set explicitly when the workload cluster does not run Core; Core's 9443 via TLS-passthrough |
+   | `cluster.name` | required | Render-required on agent chart 1.0.3+; byte-identical to the registered name |
+   | `networkPolicy.apiserverCidr` / `.hubCidr` | auto-detected | Pass explicitly when pinned egress (`allowAnyEgress=false`) cannot be auto-derived, e.g. a remote hub |
+   | `cluster.bootstrapSecretRef` | `weftplane-bootstrap` / `token` | Staged by `cluster register`; restaged by `rotate-token` |
+   | `hub.ca.configMapRef` | `weftplane-platform-ca` / `ca.crt` | Staged by `agent install`; pre-stage for a remote hub |
+   | `credentials.storageClass` | cluster default | Auto-detected; a dynamic provisioner is required. Re-issue: `rotate-token` + restart the Agent pod |
+   | `rolebindingNamespaces` | auto-detected `wp-*` | Optional; every namespace receiving delivered work, never the Agent's own release namespace |
+
+4. **Verify** the connection — the cluster flips to `connected` with a fresh
+   `lastSeen` once the control stream is up:
+
+   ```sh
+   kubectl -n <ns> rollout status deploy/weftplane-agent
+   kubectl -n <ns> logs deploy/weftplane-agent | grep 'control stream'
+   wftctl cluster list
+   ```
+
+5. **Map identities** (required before agent CRs are admitted) — see
+   [§8](#map-kubernetes-identities-required-before-agent-crs-are-admitted):
+
+   ```sh
+   wftctl cluster map-identity --cluster <cluster-name> \
+     --principal <k8s-principal> --user-id <user-uuid>
+   ```
+
+### Cluster lifecycle
+
+```sh
+wftctl cluster list                                      # status and lastSeen per cluster
+wftctl cluster rotate-token <cluster-name> --namespace <ns>  # rotate + restage the Secret
+wftctl cluster delete <cluster-name>                     # revokes the agent cert and bootstrap tokens
+```
+
+`rotate-token` rotates the token **and restages it into the bootstrap Secret**
+in the target namespace; it never prints the token. Restart the Agent pod so
+it re-registers with the replacement:
+
+```sh
+kubectl -n <ns> rollout restart deploy/weftplane-agent
+```
+
+`delete` revokes the Agent's certificate and every bootstrap token for that
+cluster — revocation propagates to the control-stream hub within 60 seconds —
+and asks for confirmation (`--yes` skips it). It does not uninstall the Agent
+chart in the workload cluster; uninstall that release separately.
+
+New receiving `wp-*` namespaces are auto-detected by prefix on agent 1.0.3;
+only an explicit `rolebindingNamespaces` override needs a chart upgrade.
 
 ## 10. Smoke checks
 
@@ -899,8 +957,9 @@ kubectl -n weftplane-system get ingress         # console/core/gateway (+studio 
 kubectl get crds | grep -c agents.weftplane.io  # 9
 curl -s localhost:8081/healthz                  # after port-forward svc/weftplane-core 8081:8081
 curl -s localhost:8081/readyz                   # checks.policyEnforced=true
-wftctl version                                  # 1.0.2, if installed
+wftctl version                                  # a release number, not "dev"
 wftctl whoami                                   # after a wftctl login
+wftctl cluster list                             # registered clusters and status
 wftctl get agents                               # releases in project namespaces only
 ```
 
@@ -970,7 +1029,7 @@ same chart through a mirror:
    tooling. The Studio chart is vendored in the umbrella package; the other
    eight are OCI dependencies.
 2. Mirror the images: the nine component images plus the Agent image
-   (`weftplane-agent:v1.0.2`, for workload clusters), and
+   (`weftplane-agent:v1.0.3`, for workload clusters), and
    `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and
    `alpine/openssl:3.5.10` (the two hook images). Point Helm at the mirror
    and set each subchart's image repository/registry values.
@@ -1026,6 +1085,6 @@ silently dropping earlier customizations.
 boots the whole T0 topology on kind. Prerequisites: docker, kind, helm,
 kubectl, and openssl. It is hermetic: no live-cluster state is assumed, and
 every Secret is created only if absent, so re-runs keep credentials and
-certs stable. First-run is the standard [§9](#9-first-run-admin) flow;
+certs stable. First-run is the standard [§8](#8-first-run-admin) flow;
 teardown is `make local-down`. The dev datastores are `emptyDir` and wiped
 on pod restart — a dev topology, not a production path.

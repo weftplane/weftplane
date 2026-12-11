@@ -15,7 +15,7 @@ Policy references:
 - **Compatibility** — the supported Kubernetes window is N-2 minor
   versions (currently 1.33–1.35); the component set and protocol pins for
   this release are listed in [Installation §1.1](installation.md#11-component-versions-current-release-set)
-  and in the [v1.1.0 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.1.0).
+  and in the [v1.2.0 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.0).
 - **Deprecation** — deprecations get at least two minor releases of
   notice; breaking changes require a major version (§D13 of the
   [platform design record](design/design-platform.md)). REST APIs are
@@ -33,17 +33,17 @@ model and tool traffic, and metering the result.
 
 | Component | Chart (`oci://ghcr.io/weftplane/<chart>`) | Version | Role |
 |---|---|---|---|
-| Umbrella | `weftplane` | 1.1.0 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
-| Core | `weftplane-core` | 1.0.5 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
+| Umbrella | `weftplane` | 1.2.0 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
+| Core | `weftplane-core` | 1.0.6 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
 | Registry | `weftplane-registry` | 1.0.2 | Artifact storage (OCI), search, curation, referral validation |
 | Operator | `weftplane-operator` | 1.0.2 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
-| Gate | `weftplane-gate` | 1.0.4 | Policy engine: fail-closed admission, approvals, hash-chained audit |
-| Fleet | `weftplane-fleet` | 1.0.2 | Multi-cluster placement and staged rollouts with abort |
+| Gate | `weftplane-gate` | 1.0.5 | Policy engine: fail-closed admission, approvals, hash-chained audit |
+| Fleet | `weftplane-fleet` | 1.0.3 | Multi-cluster placement and staged rollouts with abort |
 | Gateway | `weftplane-gateway` | 1.0.1 | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
 | Lens | `weftplane-lens` | 1.0.1 | Usage/telemetry ingest and query API |
-| Console | `weftplane-console` | 1.0.5 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
+| Console | `weftplane-console` | 1.0.6 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
 | Studio | `weftplane-studio` | 1.0.1 | Agent authoring studio (drafts, evalsets, runs, grading) — optional, **disabled by default**, no deploy/inference critical path |
-| Agent | `weftplane-agent` | 1.0.2 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
+| Agent | `weftplane-agent` | 1.0.3 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
 
 The CLI (`wftctl`) ships as a release binary, not a chart. Fleet and the
 Agent are two charts from the same repository (`charts/fleet` and
@@ -134,9 +134,10 @@ restrict them at the edge.
 - **An OIDC issuer** (recommended, not required). Without one, OIDC
   login is unavailable but bootstrap and API-token authentication still
   work — see §6.1.
-- **`wftctl` 1.0.2** — from the [weftplane-cli v1.0.2 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.2)
+- **`wftctl` 1.0.3** — the CLI release matching this chart, from the
+  [weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases)
   (multi-platform archives with SHA-256 checksums) or
-  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.2`.
+  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.3`.
   `wftctl version` must print a release number — a
   binary printing `dev` is not a release build.
 - **Sizing baseline** (single-cluster topology, from the platform design
@@ -320,15 +321,15 @@ install starts with none — add provider keys before runs can infer.
 Charts and images live in the same GHCR org but in different tag
 spaces — this trips everyone eventually:
 
-- **Charts use bare semver:** `--version 1.1.0` for the umbrella, `1.0.5`
+- **Charts use bare semver:** `--version 1.2.0` for the umbrella, `1.0.6`
   for Core, and so on. Chart package names are the full repository names
   (`weftplane-core`, …, `weftplane-console`, `weftplane-studio`); the Lens
   chart is `weftplane-lens`. Components version independently — the current
   per-chart set is in §4.2.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.5`. Never
-  pull an image at bare `1.0.5` — that tag belongs to the chart. One
+- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.6`. Never
+  pull an image at bare `1.0.6` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.5`); `weftplane-console` is the chart
+  (`ghcr.io/weftplane/console:v1.0.6`); `weftplane-console` is the chart
   only. The Studio chart 1.0.1's default image tag is `v1.0.0` — the
   Studio image has no `v1.0.1`.
 
@@ -337,7 +338,7 @@ All images are multi-arch (linux/amd64 + linux/arm64).
 ### 4.2 One-command install
 
 ```sh
-helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.1.0 \
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
   -n weftplane-system --create-namespace
 ```
 
@@ -345,13 +346,13 @@ This installs, by default:
 
 | Component | Chart version | Enabled |
 |---|---|---|
-| Core | 1.0.5 | yes |
-| Gate | 1.0.4 | yes |
+| Core | 1.0.6 | yes |
+| Gate | 1.0.5 | yes |
 | Gateway | 1.0.1 | yes |
 | Lens | 1.0.1 | yes |
 | Registry | 1.0.2 | yes (backend → embedded `weftplane-oci`) |
-| Console | 1.0.5 | yes |
-| Fleet | 1.0.2 | yes |
+| Console | 1.0.6 | yes |
+| Fleet | 1.0.3 | yes |
 | Operator | 1.0.2 | yes |
 | Studio | 1.0.1 | **no** |
 | PostgreSQL (embedded) | `postgres:17.6-alpine` | yes |
@@ -664,26 +665,33 @@ component chart's README is authoritative for its values.
 The Agent is **not** part of the umbrella. Install it in each workload
 cluster after registering the cluster (§6.3). The Agent's hub is **Core**:
 `hub.endpoint` points at Core's internal 9443 listener, reached from the
-workload cluster via TLS passthrough. Required values:
+workload cluster via TLS passthrough; it defaults to Core's in-cluster
+service address and must be set explicitly when the workload cluster does
+not run Core. Agent chart 1.0.3 derives the rest:
 
-- `hub.endpoint=<core-host>:9443` and `cluster.name=<registered-name>`
-  (byte-identical to the `POST /v1/clusters` name; the unset-name fallback
-  is not implemented).
+- `cluster.name=<registered-name>` is render-required (byte-identical to the
+  `wftctl cluster register --name` value). 1.0.2 rendered without it and then
+  crash-looped with `cluster_mismatch`.
 - The bootstrap Secret (`cluster.bootstrapSecretRef`, default
-  `weftplane-bootstrap`, key `token`) and the hub CA ConfigMap
-  (`hub.ca.configMapRef`, default `weftplane-platform-ca`, key `ca.crt`).
-  Copy `ca.crt` from the management cluster's `weftplane-platform-ca`
-  Secret into that ConfigMap in the Agent's namespace.
-- `networkPolicy.apiserverCidr` and `networkPolicy.hubCidr` (or
-  `networkPolicy.allowAnyEgress=true`); pinned egress is the default.
-- `rolebindingNamespaces` must list every `wp-*` namespace that will receive
-  delivered work; the Agent cannot create RoleBindings at delivery time. Do
+  `weftplane-bootstrap`, key `token`) is staged by `cluster register` /
+  `rotate-token`; the hub CA ConfigMap (`hub.ca.configMapRef`, default
+  `weftplane-platform-ca`, key `ca.crt`) is staged by `agent install`. For a
+  remote hub, copy `ca.crt` from the management cluster's
+  `weftplane-platform-ca` Secret into that ConfigMap yourself.
+- `networkPolicy.apiserverCidr` and `networkPolicy.hubCidr` are
+  auto-detected; pass them explicitly only when pinned egress
+  (`allowAnyEgress=false`, the default) cannot be derived, e.g. a remote
+  hub. `allowAnyEgress=true` is the escape hatch.
+- `rolebindingNamespaces` is optional: namespaces with the `wp-` prefix are
+  auto-detected. Override it to list namespaces that do not match, and do
   **not** list the Agent's own release namespace (it is covered
   automatically, and a duplicate RoleBinding is rejected by server-side
   apply).
-- The registration credential persists to a PVC; it must survive
-  rescheduling (the bootstrap token burns at registration and cannot be
-  re-issued).
+- `credentials.storageClass` is auto-detected; a dynamic provisioner is
+  required. The credential persists on a PVC and must survive rescheduling.
+  The bootstrap token burns at registration; re-issue with
+  `wftctl cluster rotate-token --namespace <ns>` (it restages the Secret)
+  and restart the Agent pod.
 - `signerKeys.secretName` unset means observe mode; setting it enforces
   signatures and fails boot if the key files are missing.
 
@@ -746,11 +754,15 @@ The platform's internal conventions:
 - Policy evaluation for deploys is Gate's evaluation pipeline; the umbrella
   sets `operator.policy.source=gate`, so the Operator renders a release only
   once Gate has stamped `PolicyCompliant=True` on it.
-- Policy packs load from `gate.policyPacksFile` (wired as `GATE_POLICIES_FILE`
-  only — the chart mounts no file; see
-  [Configuration §4.1](configuration.md#41-policy-packs) for the
-  ConfigMap/patch recipe). Absent a matching policy, every matched
-  CREATE/UPDATE that passes the baseline is denied by
+- Policy packs load from `gate.policyPacks`: gate chart 1.0.5 renders the
+  inline JSON as ConfigMap `gate-packs` (key `packs.json`), mounts it at
+  `/etc/weftplane-gate/policies`, and sets
+  `GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json`; an upgrade
+  rolls the Gate pod via a checksum annotation. See
+  [Configuration §4.1](configuration.md#41-policy-packs); the manual
+  ConfigMap/patch recipe is an appendix for gate chart 1.0.4. Absent a
+  matching policy, every matched CREATE/UPDATE that passes the baseline is
+  denied by
   `gate.baseline.default-deny` — including pinless-inline
   `AgentDefinition`s, which are exempt from the digest/publish baseline
   only. Signature-verification rules also need the `roots` block. A rule
@@ -828,9 +840,10 @@ On CNIs that rewrite service IPs (post-DNAT), also set the relevant port keys
   no HA (§3.1).
 - **Agent credential PVC.** The Agent persists its registration credential
   to a PVC (`storageClass` selects the class; empty uses the cluster
-  default). A dynamic provisioner is required — the credential cannot be
-  re-issued after the bootstrap token burns (§7.3), so this volume must
-  survive pod rescheduling.
+  default). A dynamic provisioner is required. After the bootstrap token
+  burns, re-issue with `wftctl cluster rotate-token --namespace <ns>` and
+  restart the Agent pod (§6.3); the volume must still survive pod
+  rescheduling.
 - **Lens datastore.** Lens uses Postgres (§3.3). There is no ClickHouse or
   other columnar option in the released chart.
 
@@ -848,8 +861,31 @@ kubectl -n weftplane-system get secret weftplane-core-bootstrap \
   -o jsonpath='{.data.token}' | base64 -d
 ```
 
-Redeem it through the Console's session pickup (the login form accepts the
-token directly; the umbrella enables pickup by default):
+**CLI path (recommended).** Point `wftctl` at Core, then redeem the token
+from stdin — it is never taken as a command-line argument:
+
+```sh
+wftctl context set <ctx> server=http://core.weftplane.local workspace=default
+kubectl -n weftplane-system get secret weftplane-core-bootstrap \
+  -o jsonpath='{.data.token}' | base64 -d | wftctl login --bootstrap-token
+wftctl whoami
+```
+
+`--bootstrap-token` is a boolean flag: the token is read at the no-echo
+prompt when stdin is a terminal, or from stdin as piped above. Redemption
+burns the token atomically **before** the bootstrap checklist runs. The
+checklist executes through Core REST — creating workspace `default` (or
+adopting it), project `default` in it, and granting the session's own
+principal `admin` at `workspace:default` — and prints report lines such as
+`workspace default: created` (it does not print commands; `wftctl` has no
+`iam` command group). The CLI persists a refreshable admin session in the OS
+keyring (`wftctl logout` revokes it). If a checklist step fails, the session
+is still persisted and the error is printed, so you can finish the remaining
+steps through the Core REST API. Create real users and service accounts
+afterward — the bootstrap identity is not for daily use.
+
+**Console alternative.** The login form accepts the same token through
+session pickup (the umbrella enables pickup by default):
 
 ```text
 POST /auth/session/pickup
@@ -857,41 +893,24 @@ X-Weftplane-Console: 1
 {"kind":"bootstrap","token":"<token>"}
 ```
 
-or over Core's REST API with `wftctl`:
+The token is single-use: use the CLI or the Console, not both. With Core
+1.0.6 and later the Console pickup runs the same checklist (workspace,
+project, admin binding); on older Core it only opens a session, so create
+them with the REST recipes in
+[Configuration §1](configuration.md#1-workspaces-projects-and-roles).
 
-```sh
-wftctl login --bootstrap-token
-```
+**Raw REST.** `POST /v1/auth/bootstrap/session` with
+`{"token":"<wfp_boot_…>","client":"cli"}` returns a short-lived access token
+instead of a keyring session. On Core 1.0.6 and later it provisions by
+default and returns `provisioned`; pass `"provision": false` to skip the
+checklist.
 
-`--bootstrap-token` is a boolean flag: the token is read at the
-no-echo prompt, or from stdin (`wftctl login --bootstrap-token <
-token.txt`). It is never taken as a command-line argument. The REST
-equivalent is `POST /v1/auth/bootstrap/session` with
-`{"token":"<wfp_boot_…>","client":"cli"}`.
-
-Redemption burns the token atomically **before** the bootstrap checklist
-runs. The checklist is a **CLI-only** step: `wftctl login --bootstrap-token`
-executes it through Core REST — creating workspace `default` (or adopting
-it), project `default` in it, and granting the session's own principal
-`admin` at `workspace:default` — and prints report lines such as
-`workspace default: created` (it does not print commands; `wftctl` has no
-`iam` command group). The `wftctl` path persists a refreshable admin session
-in the OS keyring (`wftctl logout` revokes it); the REST path returns a
-short-lived access token. **The Console pickup and raw REST redemption do
-not run the checklist** — they only burn the token and open a session, so no
-workspace, project, or binding exists afterward; create them with the REST
-recipes in [Configuration §1](configuration.md#1-workspaces-projects-and-roles).
-If a checklist step fails, the session is still persisted and the error is
-printed, so you can finish the remaining steps through the Core REST API.
-Create real users and service accounts afterward — the bootstrap identity is
-not for daily use.
-
-Before agent CRs are admitted, map the Kubernetes principal to an active
-Core user (§6.3). Gate resolves admission identities through
-`iam.k8s_identity_mappings` and denies unmapped writes with
-`gate.baseline.identity-mapped`. v1.0.x has no REST or CLI endpoint for
-mappings — insert the row in Postgres directly (`principal_id` must
-reference an `iam.users` row).
+If the token burns before you have a usable CLI session — it was redeemed in
+the Console, or the 24-hour window closed — re-mint a replacement: stage a
+fresh `wfp_boot_…` value and point Core at it with
+`core.bootstrap.existingSecret`, then roll Core. The umbrella does not
+re-mint a burned token on its own ([Troubleshooting
+§2](troubleshooting.md#2-bootstrap-tokens-and-auth)).
 
 GitOps alternative: stage your own token in a Secret and point the Core
 chart at it with `core.bootstrap.existingSecret` (wired as a secretKeyRef to
@@ -903,6 +922,23 @@ Core 1.0.3+ trims staged and submitted tokens, older releases hash raw).
 After changing a staged token's **value**, restart Core — a Secret value
 change is not a pod-spec change and Helm will not roll it (§7.1).
 
+Before agent CRs are admitted, map the Kubernetes principal to an active
+Core user (§6.3). Gate resolves admission identities through
+`iam.k8s_identity_mappings` and denies unmapped writes with
+`gate.baseline.identity-mapped`. Mappings map Kubernetes principals to Core
+**users**, not to platform roles:
+
+```sh
+wftctl cluster map-identity --cluster <cluster-name> \
+  --principal <k8s-principal> --user-id <user-uuid>
+```
+
+`--user-id` takes the Core user **UUID** from `wftctl whoami` →
+`principal.id` (not a username; `--user` is an alias). The mappings are also
+available over REST (`GET`/`POST`/`DELETE`
+`/v1/clusters/{name}/identity_mappings`); the manual Postgres fallback is in
+[Installation §8](installation.md#map-kubernetes-identities-required-before-agent-crs-are-admitted).
+
 ### 6.2 Log in
 
 `wftctl login` (OIDC device flow, requires a reachable issuer) or the
@@ -910,30 +946,57 @@ bootstrap path above. Verify with `wftctl whoami`.
 
 ### 6.3 Register a workload cluster
 
-1. From the management plane: `POST /v1/clusters` (Platform-admin
-   scope) creates the cluster and returns a **single-use `wfp_abt_`
-   agent-bootstrap token in one transaction** (distinct from the admin
-   `wfp_boot_` token) — no manual database seeding is needed.
-2. Stage it in the target namespace as the Secret the Agent chart
-   expects (`cluster.bootstrapSecretRef`, default `weftplane-bootstrap`,
-   key `token`). **Set `cluster.name` explicitly at install** (§4.8) to
-   the registered cluster's name — the unset-name fallback is not
-   implemented.
-3. Distribute the hub CA: copy `ca.crt` from the management cluster's
-   `weftplane-platform-ca` Secret into a ConfigMap named
-   `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace. The hub
-   is Core's 9443 listener, so this is **Core's serving CA**.
-4. Install the Agent chart (§4.8).
+1. From the management plane, register the cluster (Platform-admin scope).
+   This creates the cluster and a **single-use `wfp_abt_` agent-bootstrap
+   token in one transaction** (distinct from the admin `wfp_boot_` token),
+   and stages the token in the target namespace:
 
-Verification: `GET /v1/clusters` returns
-`[{id, name, status, lastSeen}]` — the cluster flips to `connected`
-with a fresh `lastSeen` once the control stream is up.
+   ```sh
+   wftctl cluster register --name <cluster-name> --namespace <ns>
+   ```
 
-There is no re-issue or revoke API for agent bootstrap tokens, and no delete
-or retire API for clusters in this release: re-register under a **new**
-cluster name to mint a fresh `wfp_abt_` token (the old cluster row remains),
-or remove the cluster's rows from Core's datastore to take its tokens and
-certificate out of service immediately.
+   The cluster name must be byte-identical to the Agent chart's
+   `cluster.name` (§4.8); agent chart 1.0.3+ fails the render when it is
+   missing or empty.
+
+2. Install the Agent. The CLI wrapper derives the values and runs the chart:
+
+   ```sh
+   wftctl agent install --cluster <cluster-name> --namespace <ns>
+   ```
+
+   `--name` is an alias for `--cluster`; `--chart-version` defaults to 1.0.3;
+   `--rolebinding-namespaces` overrides auto-detection. If the bootstrap
+   token is already burned (409), the command rotates it and continues, so
+   register→install is safe. From a remote hub cluster, add
+   `--platform-kubeconfig <path>` and explicit `--hub-cidr`/`--apiserver-cidr`
+   if they cannot be derived. Or install the chart explicitly with the
+   required values — `cluster.name`, `hub.endpoint` when the workload
+   cluster does not run Core, and the egress CIDRs when pinned egress cannot
+   be auto-derived (§4.8). The hub is Core's 9443 listener, so the hub CA is
+   **Core's serving CA**: `wftctl agent install` copies `ca.crt` from the
+   management cluster's `weftplane-platform-ca` Secret into a ConfigMap named
+   `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace; pre-stage
+   it for a remote hub.
+
+3. Verify: `wftctl cluster list` — the cluster flips to `connected` with a
+   fresh `lastSeen` once the control stream is up.
+
+**Cluster lifecycle.**
+
+```sh
+wftctl cluster rotate-token <cluster-name> --namespace <ns>  # rotate + restage the Secret
+wftctl cluster delete <cluster-name>                        # revokes the agent cert and bootstrap tokens
+```
+
+`rotate-token` rotates the token **and restages it into the bootstrap Secret**
+in the target namespace; it never prints the token. Restart the Agent pod so
+it re-registers with the replacement:
+`kubectl -n <ns> rollout restart deploy/weftplane-agent`. `delete` revokes
+the Agent's certificate and every bootstrap token for that cluster
+(propagation to the control-stream hub within 60 seconds) and asks for
+confirmation (`--yes` skips it). It does not uninstall the Agent release in
+the workload cluster.
 
 ### 6.4 Smoke checks
 
@@ -1023,7 +1086,7 @@ What the platform documents today:
 |---|---|
 | Core API tokens | Mandatory expiry; default 90 days, cap 365. Issue new, let old expire (or revoke via the API). |
 | Staged admin tokens (`wfp_boot_…`) | Single-use by design; re-mint via the `core.bootstrap.existingSecret` GitOps path (§6.1). Restage with `printf '%s'` (no trailing newline) **and roll Core** (§7.1). |
-| Agent bootstrap tokens (`wfp_abt_…`) | Single-use by design; no re-issue API — a fresh cluster registration under a new name mints a new token (§6.3). The issued agent credential lives on a PVC and is not rotated by token restaging. |
+| Agent bootstrap tokens (`wfp_abt_…`) | Single-use by design. `wftctl cluster rotate-token <cluster> --namespace <ns>` rotates the token and restages it into the bootstrap Secret (it never prints the token); restart the Agent pod afterward. `wftctl cluster delete` revokes the agent certificate and all bootstrap tokens for the cluster. The issued agent credential lives on a PVC and is not rotated by token restaging. |
 | Hook-created TLS leaves and signing keys | The hook never overwrites an existing Secret. To rotate one, delete that Secret and run `helm upgrade`; the hook re-creates it (signed by the existing `weftplane-platform-ca`). Roll the consumers afterward. |
 | Platform CA (`weftplane-platform-ca`) | Rotating the CA invalidates every leaf. Delete the CA Secret and the leaf Secrets, then `helm upgrade` to regenerate the whole set, and roll every consumer — a coordinated operation, not a rolling one. |
 | Core verification keys | Add a `CORE_VERIFY_PEM_<kid>` key to `core-spoke-clients`; both old and new `kid`s verify during the overlap. |
@@ -1047,7 +1110,7 @@ durability posture of each store:
 | Catalog, audit, decisions, usage, IAM | Postgres schemas | Durable on the embedded PVC (or your external database); back up with your standard Postgres tooling |
 | Artifact blobs | Embedded `weftplane-oci` PVC or external OCI registry | Durable per that registry's own posture |
 | Fleet rollout state | `weftplane-fleet-state` ConfigMap | Written best-effort at boot; **deleting it resets fleet state**, and Fleet's RBAC cannot recreate it — snapshot it before any namespace surgery |
-| Agent registration credential | PVC | Must survive rescheduling; the bootstrap token cannot be re-issued (§6.3), so losing the PVC means re-registering the cluster |
+| Agent registration credential | PVC | Must survive rescheduling; a replacement token comes from `wftctl cluster rotate-token --namespace <ns>` (it restages the Secret; restart the Agent pod), and losing the PVC means re-registering the cluster |
 | Registry (memory backend) / Gate approvals (no DB) / Gateway budgets (no PG) | In-process | Lost on restart (§3.6) |
 
 The embedded datastores are single-replica PVCs: back up the Postgres data
@@ -1081,14 +1144,15 @@ behaviors below are implemented defaults, not bugs to work around.
 | Symptom | Cause |
 |---|---|
 | Fleet render fails | `replicaCount > 1` without `leaderElection.enabled=true` — and even that combination is unsupported |
-| Agent render fails | `hub.endpoint` missing, or egress CIDRs missing while `allowAnyEgress=false` |
+| Agent render fails | `cluster.name` missing or empty (agent chart 1.0.3+); egress CIDRs missing while `allowAnyEgress=false` and they cannot be auto-derived |
 | Operator render fails | `watchNamespaces` set without including the release namespace; kagent/custom-adapter enabled without required digest-pinned images or `workloadCommand` |
 | Gateway render fails | `gate.clientCertSecret`/`gate.caSecret` missing while `gate.url` is set; `postgres.credentialsSecret` missing while `postgres.host` is set; `leaseKeys.secretName` without `clusterName` |
 | Lens render fails | Neither of `database.url`/`database.urlSecret`; `queryTokens`/`cursorKey` mismatched; ingest-token settings inconsistent |
 | Core render fails | `database.existingSecret` unset |
 
-`cluster.name` is not render-required: the Agent render succeeds without it
-but registers with no cluster name, so set it explicitly (§4.8).
+`cluster.name` is render-required on agent chart 1.0.3 and later; 1.0.2
+rendered without it and then crash-looped with `cluster_mismatch`. Set it to
+the registered cluster name (§4.8).
 
 **Startup (pod crashes or refuses to serve):**
 
