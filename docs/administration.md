@@ -38,7 +38,7 @@ model and tool traffic, and metering the result.
 | Registry | `weftplane-registry` | 1.0.2 | Artifact storage (OCI), search, curation, referral validation |
 | Operator | `weftplane-operator` | 1.0.2 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
 | Gate | `weftplane-gate` | 1.0.5 | Policy engine: fail-closed admission, approvals, hash-chained audit |
-| Fleet | `weftplane-fleet` | 1.0.2 | Multi-cluster placement and staged rollouts with abort |
+| Fleet | `weftplane-fleet` | 1.0.3 | Multi-cluster placement and staged rollouts with abort |
 | Gateway | `weftplane-gateway` | 1.0.1 | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
 | Lens | `weftplane-lens` | 1.0.1 | Usage/telemetry ingest and query API |
 | Console | `weftplane-console` | 1.0.6 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
@@ -352,7 +352,7 @@ This installs, by default:
 | Lens | 1.0.1 | yes |
 | Registry | 1.0.2 | yes (backend → embedded `weftplane-oci`) |
 | Console | 1.0.6 | yes |
-| Fleet | 1.0.2 | yes |
+| Fleet | 1.0.3 | yes |
 | Operator | 1.0.2 | yes |
 | Studio | 1.0.1 | **no** |
 | PostgreSQL (embedded) | `postgres:17.6-alpine` | yes |

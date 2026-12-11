@@ -226,7 +226,7 @@ There is no dedicated offline-bundle tooling published in the current release �
 
 **Status: production-ready.** Weftplane v1.2.0 (released 2026-12-11; v1.0.0 GA 2026-11-27) is validated end-to-end: air-gapped offline install, the one-command umbrella chart, durable Postgres-backed datastores, and a full agent lifecycle proof — workspace → definition → publish → policy gate → sandboxed run → dual-grader evaluation (LLM judge + JSON schema) → per-grader run leases → results and transcripts persisted → clean teardown. Platform REST APIs are stable at `/v1`; the `agents.weftplane.io` CRDs are `v1alpha1`.
 
-v1.1.0 (2026-12-10) makes the umbrella chart the supported install: one Helm release deploys the full stack with an embedded PostgreSQL datastore, an embedded OCI registry, automatic secret bootstrap, an automatic database contract, and Ingress exposure on by default (no NodePorts). It composes the current component set — core 1.0.6, gate 1.0.5, gateway 1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.6, fleet 1.0.2, operator 1.0.2, and the vendored Studio 1.0.1 (disabled by default).
+v1.2.0 (2026-12-11) makes the umbrella chart the supported install: one Helm release deploys the full stack with an embedded PostgreSQL datastore, an embedded OCI registry, automatic secret bootstrap, an automatic database contract, and Ingress exposure on by default (no NodePorts). It composes the current component set — core 1.0.6, gate 1.0.5, gateway 1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.6, fleet 1.0.3, operator 1.0.2, and the vendored Studio 1.0.1 (disabled by default).
 
 Known gaps, stated so you can plan around them (full list in [docs/administration.md §8](docs/administration.md)):
 

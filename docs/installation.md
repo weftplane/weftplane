@@ -49,7 +49,7 @@ train.
 | `lens` | `weftplane-lens` 1.0.1 | `weftplane-lens:v1.0.1` | internal only |
 | `registry` | `weftplane-registry` 1.0.2 | `weftplane-registry:v1.0.2` | internal by default; `registry.<domain>` → 8080 when its Ingress is enabled |
 | `console` | `weftplane-console` 1.0.6 | `console:v1.0.6` | `console.<domain>` → 80 |
-| `fleet` | `weftplane-fleet` 1.0.2 | `weftplane-fleet:v1.0.2` | internal only (9443) |
+| `fleet` | `weftplane-fleet` 1.0.3 | `weftplane-fleet:v1.0.3` | internal only (9443) |
 | `operator` | `weftplane-operator` 1.0.2 | `weftplane-operator:v1.0.2` | internal only (webhook 9443) |
 | `studio` | `weftplane-studio` 1.0.1 | `weftplane-studio:v1.0.0` | `studio.<domain>` → 9447, **disabled by default** |
 | `agent` | `weftplane-agent` 1.0.3 | `weftplane-agent:v1.0.3` | per workload cluster, not part of the umbrella |

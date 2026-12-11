@@ -13,12 +13,12 @@ dependencies:
   - name: weftplane-core
     alias: core
     repository: oci://ghcr.io/weftplane
-    version: 1.0.5
+    version: 1.0.6
     condition: core.enabled
   - name: weftplane-gate
     alias: gate
     repository: oci://ghcr.io/weftplane
-    version: 1.0.4
+    version: 1.0.5
     condition: gate.enabled
   - name: weftplane-gateway
     alias: gateway
@@ -38,12 +38,12 @@ dependencies:
   - name: weftplane-console
     alias: console
     repository: oci://ghcr.io/weftplane
-    version: 1.0.5
+    version: 1.0.6
     condition: console.enabled
   - name: weftplane-fleet
     alias: fleet
     repository: oci://ghcr.io/weftplane
-    version: 1.0.2
+    version: 1.0.3
     condition: fleet.enabled
   - name: weftplane-operator
     alias: operator

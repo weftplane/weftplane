@@ -1,8 +1,9 @@
 # weftplane (umbrella) — v1.2.0
 
-Released 2026-12-11. Documentation and first-run experience only: the chart
-version moves to 1.2.0 so the published docs and NOTES match the release;
-component dependency pins move separately when the component releases land.
+Released 2026-12-11. Ships the CLI-first first-run documentation and the
+dependency bump onto the Core 1.0.6 train (core 1.0.6, gate 1.0.5, console
+1.0.6, fleet 1.0.3) from the published component charts; the chart version
+moves to 1.2.0 so the published docs and NOTES match the release.
 
 ## Changed
 
@@ -49,10 +50,10 @@ component dependency pins move separately when the component releases land.
 ## Notes
 
 - Target component set: core 1.0.6, gate 1.0.5, gateway 1.0.1, lens 1.0.1,
-  registry 1.0.2, console 1.0.6, fleet 1.0.2, operator 1.0.2, studio 1.0.1
+  registry 1.0.2, console 1.0.6, fleet 1.0.3, operator 1.0.2, studio 1.0.1
   (vendored), agent 1.0.3, wftctl 1.0.3.
-- The umbrella chart's dependency pins are bumped in a follow-up once those
-  component charts are published.
+- The umbrella chart 1.2.0 dependency pins target those published component
+  charts.
 
 ---
 
