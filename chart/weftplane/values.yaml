@@ -90,10 +90,10 @@ core:
     # base URL it uses for discovery (`/.well-known/openid-configuration`) and
     # JWKS, so it must be reachable from Core (an in-cluster URL is fine).
     # idpAudience must match the ID-token `aud`; for Dex, `aud` is the client
-    # id, so this equals console.idp.clientId (or `wftctl` when one client
-    # serves both Console SSO and CLI device login).
+    # id. The CLI's client id is fixed at `wftctl`, so a shared Console+CLI
+    # client must be named `wftctl` and this must equal console.idp.clientId.
     idpIssuer: ""
-    idpAudience: weftplane-console
+    idpAudience: wftctl
     policyEnforced: ""        # Core probes Gate; leave empty
     trustedProxyHops: 1       # ingress in front of Core by default
   database:
@@ -228,10 +228,13 @@ console:
   # Browser SSO (authorization code + PKCE). Set authorizeUrl and tokenUrl
   # to enable; all three must be set together. authorizeUrl is browser-facing;
   # tokenUrl is called server-side by the BFF, so an in-cluster URL is fine.
+  # clientId `wftctl` matches the CLI's fixed client id so one public client
+  # serves both Console SSO and CLI device login; a Console-only IdP may use
+  # any client id (set core.config.idpAudience to the same value).
   idp:
     authorizeUrl: ""
     tokenUrl: ""
-    clientId: weftplane-console
+    clientId: wftctl
   core:
     url: http://weftplane-core:8081
   lens:

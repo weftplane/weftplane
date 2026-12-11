@@ -59,6 +59,9 @@ OIDC / SSO is enabled:
   console.networkPolicy.idpNamespace and console.networkPolicy.idpPort.
 {{- end }}
 
+  The CLI always presents client id `wftctl`; register that public client
+  for CLI login (share it with the Console to use one client for both).
+
   CLI login:  wftctl login --issuer {{ .Values.core.config.idpIssuer }}
   The first SSO sign-in JIT-provisions the Core user and syncs the token's
   `groups` claim into Core groups. New users have no privileges until an admin

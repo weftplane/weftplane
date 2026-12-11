@@ -31,9 +31,11 @@ Two values configure it (umbrella `core.config.*`, Core env
   Core fetches `<issuer>/.well-known/openid-configuration` and the `jwks_uri`
   from it, so the issuer must be reachable **from Core** and serve discovery
   and JWKS at that URL. A trailing slash is trimmed before discovery.
-- **Audience** (`core.config.idpAudience`, default `weftplane-console`) — the
-  ID token's `aud` claim must contain this value (a string equal to it, or an
-  array that includes it).
+- **Audience** (`core.config.idpAudience`, default `wftctl`) — the ID token's
+  `aud` claim must contain this value (a string equal to it, or an array that
+  includes it). The default matches the CLI's fixed client id; a Console-only
+  IdP may set both `core.config.idpAudience` and `console.idp.clientId` to any
+  client id, as long as the two values agree.
 
 Core accepts `RS256` and `ES256` signatures, checks `exp`, and rejects an
 unknown `kid` (the JWKS is cached for five minutes and refreshed at most once
@@ -53,6 +55,13 @@ If the ID token carries a `groups` claim (an array of strings), Core syncs it
 into Core groups: each claim string becomes (or updates) a group with
 `source: oidc` and `name` equal to the claim string, and the member's OIDC
 group membership is replaced with the claim's set at session creation.
+
+Many IdPs only emit `groups` when the client asks for the `groups` scope
+(Dex does; Keycloak does when the mapper lives on a scope named `groups`).
+The Console requests `openid profile email groups`. `wftctl` 1.0.5 requests
+`groups` only when the issuer's discovery document advertises it (device flow
+and `--browser` PKCE), so group bindings apply to CLI sessions on IdPs that
+offer the scope; issuers without it behave as before.
 
 Group membership is evaluated **at session creation only**. A change in the
 IdP takes effect at the member's next login; an already-open session keeps the
@@ -368,10 +377,10 @@ bootstrap-token and API-token auth keep working.
 | Value | Meaning |
 |---|---|
 | `core.config.idpIssuer` | Exact issuer Core accepts and fetches discovery/JWKS from. Must be reachable from Core. |
-| `core.config.idpAudience` | Audience the ID token's `aud` must contain. Default `weftplane-console`. |
+| `core.config.idpAudience` | Audience the ID token's `aud` must contain. Default `wftctl` (the CLI's fixed client id). |
 | `console.idp.authorizeUrl` | Browser-facing authorization endpoint. Enables Console SSO when set with the next two. |
 | `console.idp.tokenUrl` | BFF-facing token endpoint (server-side exchange). |
-| `console.idp.clientId` | Public client id registered with the IdP. |
+| `console.idp.clientId` | Public client id registered with the IdP. Default `wftctl`, matching the CLI so one client serves both. |
 | `console.console.url` | Public Console origin; the IdP redirect URI must be exactly `<console.url>/auth/callback`. |
 | `console.networkPolicy.idpNamespace` | Namespace of an in-cluster IdP for the Console's egress policy. Empty = any destination (public IdP). |
 | `console.networkPolicy.idpPort` | IdP port for the egress policy. Default `443`; use `5556` for Dex. |
@@ -423,10 +432,12 @@ Core accepts an ID token when `aud` contains `core.config.idpAudience`. How
 - If one client serves both the Console and the CLI, use its id for both
   `console.idp.clientId` and `core.config.idpAudience`.
 
-The CLI's device flow always presents the client id `wftctl`. To support both
-Console SSO and CLI login against one IdP client, register **one public client
-with id `wftctl`** and set `console.idp.clientId` and
-`core.config.idpAudience` to `wftctl`.
+The CLI's device flow always presents the client id `wftctl`; there is no CLI
+flag to change it. To support both Console SSO and CLI login against one IdP,
+register **one public client with id `wftctl`** and leave the umbrella defaults
+in place: `console.idp.clientId: wftctl` and `core.config.idpAudience: wftctl`.
+For a Console-only deployment, any client id works — set both values to it so
+they agree.
 
 ### 4.5 TLS and cookies
 
@@ -440,16 +451,21 @@ and use an `https://` `console.url` with a matching `https://` redirect URI.
 `wftctl` always uses the fixed public client id `wftctl`; it is not
 configurable. Register that client (or share one public client id as above)
 with the IdP. The IdP must advertise a `device_authorization_endpoint` for the
-default flow; otherwise use `wftctl login --browser`.
+default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.5 requests
+the `groups` scope only when the issuer's discovery advertises it, so IdP group
+bindings apply to CLI sessions where the scope exists; older CLIs request only
+`openid profile email`.
 
 ## 5. Dex worked example
 
 Dex is a lightweight reference/test IdP that supports static clients, a
 password DB, and the RFC 8628 device flow for public clients. It is suitable
 for a lab or an air-gapped evaluation; for production, use your organization's
-IdP (see [Keycloak notes](#6-keycloak-notes)). The manifests below deploy Dex
-in `weftplane-system` with an in-cluster issuer and a public ingress for the
-browser.
+IdP (see [Keycloak notes](#6-keycloak-notes)). Use **Dex v2.46.0 or later**:
+static-password `groups` requires v2.45.0+, and v2.46 also fixes the device-flow
+callback path for issuers with a path prefix such as `/dex`. The manifests
+below deploy Dex in `weftplane-system` with an in-cluster issuer and a public
+ingress for the browser.
 
 Dex passwords are **bcrypt hashes in the config**, not plaintext. Generate a
 hash without putting the password in shell history:
@@ -476,7 +492,13 @@ data:
       type: memory
     web:
       http: 0.0.0.0:5556
-    skipApprovalScreen: true
+    oauth2:
+      skipApprovalScreen: true
+      grantTypes:
+        - authorization_code
+        - refresh_token
+        - urn:ietf:params:oauth:grant-type:device_code
+      responseTypes: ["code"]
     enablePasswordDB: true
     staticClients:
       - id: wftctl
@@ -489,6 +511,8 @@ data:
         hash: "<bcrypt-hash>"
         username: admin
         userID: "0e5b3d9f-1c2a-4f6b-9a7d-2c8e4b1f6a3d"
+        groups:
+          - weftplane-team
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -506,7 +530,7 @@ spec:
     spec:
       containers:
         - name: dex
-          image: ghcr.io/dexidp/dex:v2.41.1
+          image: ghcr.io/dexidp/dex:v2.46.0
           args: ["serve", "/etc/dex/config.yaml"]
           ports:
             - containerPort: 5556
@@ -596,9 +620,26 @@ address) so the browser can reach the authorize URL.
 ### 5.3 First sign-in and admin grant
 
 Open `http://console.weftplane.local`, choose **Sign in with SSO**, and log in
-with the Dex static user. The first sign-in provisions the Core user; that user
-starts with no platform privileges. Dex's password connector does not emit a
-`groups` claim, so there is no Core group to bind — bind the user directly.
+with the Dex static user. The login form field is the **email**
+(`admin@example.com`) — Dex's password DB is keyed by email, not username. The
+first sign-in provisions the Core user; that user starts with no platform
+privileges.
+
+Dex v2.45.0+ honors `staticPasswords[].groups` and includes them in the ID
+token when the client requests the `groups` scope. The Console requests
+`openid profile email groups`, and `wftctl` 1.0.5 requests it when advertised,
+so the example above creates the Core group `weftplane-team` on first login.
+Bind that group once to grant team-wide access (§3.5):
+
+```sh
+GROUP_ID=$(curl -s "$CORE_URL/v1/groups?limit=100" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  | python3 -c 'import json,sys;print(next(g["id"] for g in json.load(sys.stdin)["items"] if g.get("name")=="weftplane-team"))')
+
+curl -s -X POST "$CORE_URL/v1/workspaces/default/role_bindings" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"scope\":\"workspace\",\"role\":{\"name\":\"deployer\"},\"subject\":{\"type\":\"group\",\"id\":\"$GROUP_ID\"}}"
+```
 
 To make the Dex admin a platform admin, redeem the bootstrap token for an
 admin access token (§3.1), find the user's UUID (§3.3), then bind platform
@@ -609,11 +650,6 @@ curl -s -X POST "$CORE_URL/v1/platform/role_bindings" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"scope":"platform","role":{"name":"admin"},"subject":{"type":"user","id":"<dex-user-uuid>"}}'
 ```
-
-For group-based access, use a Dex connector that returns groups (an LDAP
-connector with group search, or an upstream OIDC connector that emits a
-`groups` claim). Dex then includes those groups in the ID token and Core syncs
-them at each login; bind the group as in §3.5.
 
 ### 5.4 CLI device login
 
@@ -632,11 +668,20 @@ wftctl whoami
 ```
 
 `wftctl` presents client id `wftctl`; the Dex client above is public, so no
-client secret is involved, and the device flow uses no redirect URI. Dex 2.33
-and later support the RFC 8628 device flow; if an older build does not
-advertise `device_authorization_endpoint`, upgrade Dex. The `--browser` PKCE
-flow needs a registered loopback redirect URI, which Dex's exact-match
-redirect list makes awkward — prefer the device flow.
+client secret is involved, and the device flow uses no redirect URI. When
+prompted, open the device verification URI, which is `<issuer>/device` (here
+`http://dex.weftplane-system.svc.cluster.local:5556/dex/device`), and enter the
+code. Dex 2.33 and later support the RFC 8628 device flow; if an older build
+does not advertise `device_authorization_endpoint`, upgrade Dex. The
+`--browser` PKCE flow needs a registered loopback redirect URI, which Dex's
+exact-match redirect list makes awkward — prefer the device flow.
+
+If the CLI runs outside the cluster and the issuer is in-cluster, either run
+`wftctl` in-cluster or switch Dex to a single **publicly resolvable** issuer
+URL (split-horizon DNS or a hosts entry) that Core can also resolve, and use
+that exact string for `core.config.idpIssuer`, the browser authorize URL, and
+the CLI. Core requires an exact `iss` match, so the issuer string must be
+identical everywhere.
 
 ## 6. Keycloak notes
 
@@ -648,16 +693,23 @@ redirect list makes awkward — prefer the device flow.
   `https://<keycloak>/realms/<realm>/protocol/openid-connect/token`.
 - **Issuer.** `core.config.idpIssuer` is
   `https://<keycloak>/realms/<realm>` (Keycloak's issuer includes the realm
-  path). Core must be able to reach it for discovery and JWKS; with an
-  in-cluster Keycloak, use the in-cluster URL as the issuer and a public URL
-  for `console.idp.authorizeUrl`, or split-horizon DNS.
+  path). Pin Keycloak's `--hostname` to the public issuer URL exactly, so the
+  advertised `iss` never depends on the request host. Core must be able to
+  reach the issuer for discovery and JWKS; with an in-cluster Keycloak, use the
+  in-cluster URL as the issuer and a public URL for
+  `console.idp.authorizeUrl`, or split-horizon DNS.
 - **Audience.** Keycloak's ID token `aud` is the client id by default. Either
   set `core.config.idpAudience` to the client id, or add a client-scope
   **Audience** mapper that includes your configured audience value in the ID
   token (then set `core.config.idpAudience` to that value).
-- **Groups.** Add a client-scope **Group Membership** mapper with token claim
-  name `groups` and "Full group path" off, so the ID token carries plain group
-  names that Core syncs. Core creates groups with `source: oidc`.
+- **Groups and audience in one scope.** Create a client scope named `groups`
+  (dedicated, or added as a default scope on the client) carrying two mappers:
+  a **Group Membership** mapper with token claim name `groups`, "Full group
+  path" off, and `id.token.claim` true; and an **Audience** mapper with
+  `id.token.claim` true and your configured audience as an extra audience.
+  Because the scope is named `groups`, `wftctl` 1.0.5's conditional request
+  resolves and the CLI's ID token carries both the group names and the
+  audience. Core syncs the group names with `source: oidc`.
 - **CLI.** Enable the Device Authorization Grant on a public client with id
   `wftctl`, or share the Console's client id as described in
   [Audience semantics](#44-audience-semantics). `wftctl login --issuer
@@ -697,6 +749,7 @@ wftctl whoami
 | CLI: `issuer … does not advertise device_authorization_endpoint` | The IdP does not support the device flow, or the issuer URL is wrong. Upgrade the IdP (Dex 2.33+) or use an IdP that supports RFC 8628; `--browser` PKCE needs a registered loopback redirect URI. |
 | CLI: `no issuer configured for context` | Set `issuer=<url>` in `wftctl context set`, or pass `--issuer`. |
 | CLI cannot reach the issuer | The issuer is an in-cluster name. Run the CLI in-cluster, or expose the IdP under a URL that resolves everywhere and use that as the issuer. |
+| CLI session has no groups | The IdP does not advertise the `groups` scope, so `wftctl` does not request it. Expose a `groups` scope with a group mapper (Dex v2.45.0+ static groups or a group-capable connector; Keycloak scope named `groups`). |
 | Groups are not effective mid-session | Group membership is evaluated at session creation; the member must log in again. |
 | `your session was revoked (refresh token reuse detected)` | Parallel processes raced a refresh. Log in again; do not run authenticated CLI commands concurrently. |
 | Console SSO enabled but bootstrap pickup still needed | The bootstrap token remains valid for CLI/API first-run even when Console SSO is on. Redeem it through one path only. |

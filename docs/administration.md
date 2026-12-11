@@ -134,10 +134,10 @@ restrict them at the edge.
 - **An OIDC issuer** (recommended, not required). Without one, OIDC
   login is unavailable but bootstrap and API-token authentication still
   work — see §6.1.
-- **`wftctl` 1.0.4** — the CLI release matching this chart, from the
+- **`wftctl` 1.0.5** — the CLI release matching this chart, from the
   [weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases)
   (multi-platform archives with SHA-256 checksums) or
-  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.4`.
+  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.5`.
   `wftctl version` must print a release number — a
   binary printing `dev` is not a release build.
 - **Sizing baseline** (single-cluster topology, from the platform design
@@ -519,7 +519,8 @@ Several values depend on the namespace — see §4.3.
   a plaintext Fleet URL in-cluster.
 - `config.idpIssuer` empty leaves OIDC routes at 503 (`oidc-unconfigured`);
   bootstrap and API-token auth still work. `config.idpAudience` defaults to
-  `weftplane-console`; it must match the ID-token audience ([Identity](identity.md)).
+  `wftctl`; it must match the ID-token audience, and the CLI's client id is
+  fixed at `wftctl` ([Identity](identity.md)).
 - `config.policyEnforced` empty by default; set it as the **string**
   `"false"` for the standalone bypass (a bare `--set` boolean renders no env
   var — a silent no-op).
@@ -739,10 +740,12 @@ The platform's internal conventions:
 - **OIDC.** Core is a pure relying party: `core.config.idpIssuer` is the
   exact `iss` Core accepts, and Core fetches
   `<issuer>/.well-known/openid-configuration` plus JWKS from it, so the issuer
-  must be reachable from Core. `core.config.idpAudience` (default
-  `weftplane-console`) is the audience the ID token's `aud` must contain; with
-  Dex, `aud` is the client id, so the audience equals `console.idp.clientId`
-  (or `wftctl` when one public client serves both Console SSO and the CLI).
+  must be reachable from Core. `core.config.idpAudience` (default `wftctl`) is
+  the audience the ID token's `aud` must contain; with Dex, `aud` is the client
+  id, so the audience equals `console.idp.clientId`. To support both Console
+  SSO and `wftctl login`, register one public client id `wftctl` (the CLI's
+  fixed client id) and set `console.idp.clientId` to it; a Console-only IdP may
+  use any client id as long as the audience matches.
   Without an issuer, OIDC routes return 503 but bootstrap and API-token auth
   keep working. `wftctl login` performs the RFC 8628 device flow with client
   id `wftctl` (`--issuer` overrides the context issuer); the Console uses

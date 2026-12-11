@@ -69,7 +69,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ### Installing `wftctl`
 
-`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.4 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.4): download the archive for your platform (`wftctl_1.0.4_Darwin_arm64.tar.gz`, `wftctl_1.0.4_Darwin_x86_64.tar.gz`, `wftctl_1.0.4_Linux_arm64.tar.gz`, `wftctl_1.0.4_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.4`. `wftctl version` must print `1.0.4` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
+`wftctl` ships as release assets (no image, no chart). From the [weftplane-cli v1.0.5 release](https://github.com/weftplane/weftplane-cli/releases/tag/v1.0.5): download the archive for your platform (`wftctl_1.0.5_Darwin_arm64.tar.gz`, `wftctl_1.0.5_Darwin_x86_64.tar.gz`, `wftctl_1.0.5_Linux_arm64.tar.gz`, `wftctl_1.0.5_Linux_x86_64.tar.gz`, or the two Windows `.zip` archives), verify it against `checksums.txt`, and unpack the `wftctl` binary onto your `PATH` — or `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.5`. `wftctl version` must print `1.0.5` and contract `c10-v1` — a binary printing `dev` is not a release build. Config lives in `~/.weftplane/`.
 
 ### Tag semantics — read this first
 
@@ -162,7 +162,7 @@ to skip the checklist).
 
 GitOps alternative: stage your own token in a Secret and point Core's chart at it via `core.bootstrap.existingSecret` — same single-use burn semantics.
 
-**Per-user SSO and team onboarding.** When an OIDC issuer is configured, each member signs in through the Console's SSO button or `wftctl login`; Core JIT-provisions the user and syncs the IdP `groups` claim at each login. An admin then grants workspace/project roles (or binds a group once for team-wide access) through Core REST. The full procedure, including Dex and Keycloak examples, is [Identity, SSO, and access](docs/identity.md).
+**Per-user SSO and team onboarding.** When an OIDC issuer is configured, each member signs in through the Console's SSO button or `wftctl login`; Core JIT-provisions the user and syncs the IdP `groups` claim at each login. The CLI's client id is fixed at `wftctl`, so an IdP that serves both Console SSO and the CLI needs one public client named `wftctl` (set `console.idp.clientId` and `core.config.idpAudience` to it); a Console-only IdP may use any client id. An admin then grants workspace/project roles (or binds a group once for team-wide access) through Core REST. The full procedure, including Dex and Keycloak examples, is [Identity, SSO, and access](docs/identity.md).
 
 Before agent CRs are admitted, map the Kubernetes principal (`system:admin`,
 `kubernetes-admin`, `kind-kind`, …) to a Core **user**:
@@ -185,7 +185,7 @@ in [Installation §8](https://weftplane.github.io/weftplane/installation/#map-ku
 ```sh
 kubectl get crds | grep agents.weftplane.io   # 9 kinds present (incl. mcpartifacts, sandboxruns)
 kubectl -n weftplane-system get pods          # all Running/Ready
-wftctl version                                # 1.0.4, contract c10-v1
+wftctl version                                # 1.0.5, contract c10-v1
 wftctl login && wftctl whoami
 wftctl search agent <query>                   # catalog search via Core's registry proxy
 ```
