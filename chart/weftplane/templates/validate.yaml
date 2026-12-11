@@ -1,0 +1,11 @@
+{{- if .Values.console.enabled }}
+{{- $idp := .Values.console.idp | default dict }}
+{{- if $idp.authorizeUrl }}
+{{- if or (not $idp.tokenUrl) (not $idp.clientId) }}
+{{- fail "console.idp.authorizeUrl is set but console.idp.tokenUrl and console.idp.clientId are required; set all three (authorizeUrl, tokenUrl, clientId) to enable Console SSO" }}
+{{- end }}
+{{- if not .Values.core.config.idpIssuer }}
+{{- fail "console.idp.authorizeUrl is set but core.config.idpIssuer is empty; Core cannot verify ID tokens without an issuer. Set core.config.idpIssuer to the IdP's exact issuer URL and core.config.idpAudience to the token audience" }}
+{{- end }}
+{{- end }}
+{{- end }}

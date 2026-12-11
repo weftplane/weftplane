@@ -1,3 +1,45 @@
+# weftplane (umbrella) — v1.2.1
+
+Released 2026-12-12. Wires OIDC/SSO end to end: the umbrella now passes
+Console IdP values and a matching Core audience, validates partial
+configurations at install time, and ships a mature identity and access manual
+with Dex and Keycloak guides.
+
+## Added
+
+- Console SSO values in the umbrella: `console.idp.authorizeUrl`,
+  `console.idp.tokenUrl`, `console.idp.clientId` (authorization code + PKCE),
+  plus `console.networkPolicy.idpNamespace` / `console.networkPolicy.idpPort`
+  so an in-cluster IdP on a non-443 port works under the `core`
+  NetworkPolicy profile.
+- Install-time validation (`chart/weftplane/templates/validate.yaml`): the
+  render fails with an actionable message when `console.idp.authorizeUrl` is
+  set without `tokenUrl`/`clientId`, or when Console SSO is enabled without
+  `core.config.idpIssuer`.
+- `NOTES.txt` OIDC block: issuer/audience, Console SSO status (or how to set
+  `console.idp.*`), the CLI `wftctl login --issuer` path, and the
+  JIT-provisioning/group-sync/role-binding onboarding note.
+- New [Identity, SSO, and access](docs/identity.md) manual: how identity
+  works, built-in roles and custom roles, team onboarding over Core REST,
+  enabling SSO, a Dex worked example, Keycloak notes, and troubleshooting.
+
+## Changed
+
+- Console dependency bumped to chart 1.0.7, which deploys the `console:v1.0.7`
+  image; the release is chart-focused (IdP egress scoping and validation).
+- `core.config.idpAudience` default is now `weftplane-console` (was
+  `weftplane-core`). OIDC installs that relied on the old default must set it
+  explicitly. With Dex, `aud` is the client id, so the audience equals
+  `console.idp.clientId` (or `wftctl` when one public client serves both
+  Console SSO and CLI device login).
+
+## Fixed
+
+- Partial `console.idp` configuration is rejected at render time instead of
+  producing a Console that silently cannot complete the PKCE flow.
+
+---
+
 # weftplane (umbrella) — v1.2.0
 
 Released 2026-12-11. Ships the CLI-first first-run documentation and the

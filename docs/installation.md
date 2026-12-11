@@ -26,7 +26,9 @@ reference are [Administration](administration.md).
 - **Anonymous access to `ghcr.io/weftplane`** — charts and images are public.
   Log Helm in only for private mirrors.
 - **An OIDC issuer** (recommended, not required). Without one, bootstrap-token
-  and API-token auth still work; browser SSO is disabled.
+  and API-token auth still work; browser SSO is disabled. To enable Console SSO
+  and `wftctl login` against your IdP, see
+  [Identity, SSO, and access](identity.md).
 - **`wftctl` 1.0.4** — the CLI release matching this chart (it ships the
   `context`, `login --bootstrap-token`, `cluster`, and `agent` verbs) — and
   **`cosign`** for artifact/publish flows. The install itself needs neither.
@@ -37,7 +39,7 @@ reference are [Administration](administration.md).
 
 ### 1.1 Component versions (current release set)
 
-The umbrella chart **1.2.0** targets the following released components.
+The umbrella chart **1.2.1** targets the following released components.
 Components version independently; the table is the set for this release
 train.
 
@@ -48,7 +50,7 @@ train.
 | `gateway` | `weftplane-gateway` 1.0.1 | `weftplane-gateway:v1.0.1` | `gateway.<domain>` → 8443 |
 | `lens` | `weftplane-lens` 1.0.1 | `weftplane-lens:v1.0.1` | internal only |
 | `registry` | `weftplane-registry` 1.0.2 | `weftplane-registry:v1.0.2` | internal by default; `registry.<domain>` → 8080 when its Ingress is enabled |
-| `console` | `weftplane-console` 1.0.6 | `console:v1.0.6` | `console.<domain>` → 80 |
+| `console` | `weftplane-console` 1.0.7 | `console:v1.0.7` | `console.<domain>` → 80 |
 | `fleet` | `weftplane-fleet` 1.0.3 | `weftplane-fleet:v1.0.3` | internal only (9443) |
 | `operator` | `weftplane-operator` 1.0.2 | `weftplane-operator:v1.0.2` | internal only (webhook 9443) |
 | `studio` | `weftplane-studio` 1.0.1 | `weftplane-studio:v1.0.0` | `studio.<domain>` → 9447, **disabled by default** |
@@ -63,14 +65,14 @@ The umbrella also installs two datastores and two bootstrap hook images:
 
 Charts and images share the GHCR org but use **different tag spaces**:
 
-- **Charts use bare semver:** `--version 1.2.0` for the umbrella,
+- **Charts use bare semver:** `--version 1.2.1` for the umbrella,
   `--version 1.0.6` for core, and so on. Chart package names are the full
   repository names (`weftplane-core`, `weftplane-registry`, …), except the
   umbrella itself, which is `weftplane`.
 - **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.6`.
   Never pull an image at a bare `1.0.6` — that tag belongs to the chart.
 - Two naming exceptions: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.6`); the Studio chart 1.0.1's default
+  (`ghcr.io/weftplane/console:v1.0.7`); the Studio chart 1.0.1's default
   image tag is `v1.0.0` (there is no `v1.0.1` Studio image).
 
 ## 2. Datastore provisioning
@@ -151,7 +153,7 @@ and point the bootstrap hook at the external admin:
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.0 -n weftplane-system --create-namespace \
+  --version 1.2.1 -n weftplane-system --create-namespace \
   --set postgresql.enabled=false \
   --set externalDatabase.enabled=true \
   --set externalDatabase.host=my-db.example.com \
@@ -185,7 +187,7 @@ and [§4.2 OCI backend](appendix-datastore.md#42-oci-distribution-backend-bcrypt
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.0 -n weftplane-system --create-namespace
+  --version 1.2.1 -n weftplane-system --create-namespace
 ```
 
 The release name is `weftplane` and the documented namespace is
@@ -312,7 +314,7 @@ To reuse a pre-provisioned CA, create a Secret holding `ca.crt` and
 kubectl -n weftplane-system create secret generic weftplane-platform-ca \
   --from-file=ca.crt=ca.crt --from-file=ca.key=ca.key
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.0 -n weftplane-system --create-namespace \
+  --version 1.2.1 -n weftplane-system --create-namespace \
   --set bootstrap.secretBootstrap.platformCASecret=weftplane-platform-ca
 ```
 
@@ -483,7 +485,8 @@ delete CRDs on upgrade or uninstall ([§12](#12-upgrades-and-rollback)).
 | `config.registryURL` | `http://weftplane-registry:8080` | Required in-cluster |
 | `config.gateURL` | `https://weftplane-gate:9443` | Gate's policy 9443 listener |
 | `config.fleetURL` | `https://weftplane-fleet:9443` | Arms the Fleet relay (TLS in-cluster) |
-| `config.idpIssuer` | empty | OIDC disabled; bootstrap/API-token auth works |
+| `config.idpIssuer` | empty | OIDC disabled; bootstrap/API-token auth works. Set it to the exact issuer Core accepts (Core fetches discovery/JWKS from it) — see [Identity](identity.md) |
+| `config.idpAudience` | `weftplane-console` | ID-token audience Core accepts (`aud` must contain it); for Dex set it to `console.idp.clientId` |
 | `config.policyEnforced` | empty | Leave empty — Core probes Gate and reports `policyEnforced` on `/readyz` |
 | `config.trustedProxyHops` | `1` | One ingress in front of Core |
 | `database.existingSecret` / `.secretKey` | `weftplane-core-db` / `url` | DSN Secret |
@@ -566,7 +569,12 @@ external path ([§7](#7-exposure)).
 | Value | Umbrella default | Notes |
 |---|---|---|
 | `core.url` | `http://weftplane-core:8081` | The browser never reaches Core directly |
-| `console.url` | `http://console.weftplane.local` | Change it if you change `ingress.domain` |
+| `console.url` | `http://console.weftplane.local` | Public origin; change it if you change `ingress.domain`. The IdP redirect URI must be exactly `<console.url>/auth/callback` |
+| `idp.authorizeUrl` | empty | Browser-facing IdP authorize endpoint; enables Console SSO with the next two |
+| `idp.tokenUrl` | empty | BFF-facing token endpoint (called server-side; an in-cluster URL is fine) |
+| `idp.clientId` | `weftplane-console` | Public client id registered with the IdP |
+| `networkPolicy.idpNamespace` | empty | Namespace of an in-cluster IdP for Console egress; empty = any destination (public IdP) |
+| `networkPolicy.idpPort` | `443` | IdP port for the egress policy; use `5556` for Dex |
 | `lens.queryUrl` | empty | `/v1/lens/*` routes 503 until Lens's query API is enabled |
 | `pickupDisabled` | `"0"` | Session-pickup login is **enabled** (the component chart defaults it off) |
 | `cookieSecure` | `"0"` | Demo-friendly for plain HTTP; set `"1"` behind TLS |
@@ -575,7 +583,13 @@ external path ([§7](#7-exposure)).
 
 The umbrella's Console defaults are tuned for the HTTP quickstart. For a
 TLS ingress, set `console.cookieSecure=1` and (optionally)
-`console.csp.upgradeInsecureRequests=true`.
+`console.csp.upgradeInsecureRequests=true`. To enable browser SSO, set
+`console.idp.authorizeUrl`, `console.idp.tokenUrl`, and `console.idp.clientId`
+together, and set `core.config.idpIssuer` (and usually
+`core.config.idpAudience`); for an in-cluster IdP also set
+`console.networkPolicy.idpNamespace` and `console.networkPolicy.idpPort`.
+The full procedure, including Dex and Keycloak examples, is in
+[Identity, SSO, and access](identity.md).
 
 ### 6.9 Studio
 
@@ -604,7 +618,7 @@ requires the first-run admin to exist. Enable it after
 
    ```sh
    helm upgrade weftplane oci://ghcr.io/weftplane/weftplane \
-     --version 1.2.0 -n weftplane-system --reuse-values \
+     --version 1.2.1 -n weftplane-system --reuse-values \
      --set studio.enabled=true \
      --set studio.networkPolicy.probeCIDR=<node-or-pod-cidr>
    ```
@@ -749,6 +763,14 @@ This `http://console.weftplane.local` path is the **local/demo** default
 (plain-HTTP ingress). The token grants platform admin: for anything
 non-disposable, enable `ingress.tls.enabled=true` or port-forward the Console
 to `localhost` before redeeming, and keep the token out of argv (as above).
+
+**SSO alternative.** If Console SSO is enabled (`core.config.idpIssuer` plus
+`console.idp.authorizeUrl`/`tokenUrl`/`clientId`), open the Console and sign
+in with your IdP account instead of redeeming the bootstrap token. The first
+sign-in JIT-provisions the Core user and syncs the IdP `groups` claim; new
+users have no privileges until an admin grants role bindings through Core REST
+([Identity §3](identity.md#3-team-onboarding)). The bootstrap token remains
+the CLI/API first-run credential.
 
 The raw REST redemption (`POST /v1/auth/bootstrap/session` with
 `{"token":"…","client":"cli"}`) returns a short-lived access token instead of

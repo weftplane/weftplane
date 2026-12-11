@@ -13,7 +13,7 @@ Component values pass through the umbrella chart under their top-level keys —
 change with:
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -99,6 +99,14 @@ single-use: pick one redemption path. With Core 1.0.6 and later the Console
 pickup also provisions the default workspace/project/admin binding; on older
 Core it does not.
 
+**SSO sign-in.** When an OIDC issuer is configured, members sign in through
+the Console's **Sign in with SSO** button (authorization code + PKCE) or
+`wftctl login` (RFC 8628 device flow, client id `wftctl`). The first sign-in
+JIT-provisions the Core user and syncs the IdP `groups` claim; privileges are
+then granted through role bindings (§1.2). Enabling the issuer, registering
+the redirect URI, and onboarding a team are covered in
+[Identity, SSO, and access](identity.md).
+
 Or redeem it over Core's REST API and receive a short-lived access token.
 On Core 1.0.6 and later this path provisions the default workspace, project,
 and admin binding too, unless you pass `"provision": false`. The default
@@ -146,7 +154,7 @@ The create response carries the account's **UUID** — keep it; role bindings
 want the UUID, not the name. Bind it to a role (§1.2) before minting;
 `token.create` is what lands in the audit log. `wftctl login` sessions
 are separate: `wftctl` persists a wrapped credential in your OS keyring and
-refreshes its short-lived access JWT (15–60 min) automatically — never paste
+refreshes its short-lived access JWT (15 min) automatically — never paste
 the raw keyring value as a bearer token (it is wrapped; see
 [Troubleshooting](troubleshooting.md#raw-keyring-value-401s)).
 
@@ -331,7 +339,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 # The chart mounts key `otlp-bindings` from lens-ingest-token; the hook does
@@ -390,7 +398,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 cat > lens-query-patch.json <<'EOF'
@@ -462,7 +470,7 @@ gate:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 

@@ -16,7 +16,7 @@ dependencies:
   version: 1.0.2
 - name: weftplane-console
   repository: oci://ghcr.io/weftplane
-  version: 1.0.6
+  version: 1.0.7
 - name: weftplane-fleet
   repository: oci://ghcr.io/weftplane
   version: 1.0.3
@@ -26,5 +26,5 @@ dependencies:
 - name: weftplane-studio
   repository: ""
   version: 1.0.1
-digest: sha256:35d68942f17c3d03255c1a3b11e15ccd27130099072b7b7da656860d8cafc2eb
-generated: "2026-12-11T21:21:06.888856+04:00"
+digest: sha256:a14f13fc91f0a851a3d1927b22086726d4b53acfa9899c5c0bbca536b468b664
+generated: "2026-12-12T02:03:24.945761+04:00"

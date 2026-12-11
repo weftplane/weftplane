@@ -86,8 +86,14 @@ core:
     registryURL: http://weftplane-registry:8080
     gateURL: https://weftplane-gate:9443
     fleetURL: https://weftplane-fleet:9443
+    # OIDC relying party. idpIssuer is the exact `iss` Core expects and the
+    # base URL it uses for discovery (`/.well-known/openid-configuration`) and
+    # JWKS, so it must be reachable from Core (an in-cluster URL is fine).
+    # idpAudience must match the ID-token `aud`; for Dex, `aud` is the client
+    # id, so this equals console.idp.clientId (or `wftctl` when one client
+    # serves both Console SSO and CLI device login).
     idpIssuer: ""
-    idpAudience: weftplane-core
+    idpAudience: weftplane-console
     policyEnforced: ""        # Core probes Gate; leave empty
     trustedProxyHops: 1       # ingress in front of Core by default
   database:
@@ -216,7 +222,16 @@ console:
   enabled: true
   fullnameOverride: weftplane-console
   console:
+    # Public origin. The IdP redirect URI must be exactly
+    # <console.url>/auth/callback (register it with your IdP).
     url: http://console.weftplane.local
+  # Browser SSO (authorization code + PKCE). Set authorizeUrl and tokenUrl
+  # to enable; all three must be set together. authorizeUrl is browser-facing;
+  # tokenUrl is called server-side by the BFF, so an in-cluster URL is fine.
+  idp:
+    authorizeUrl: ""
+    tokenUrl: ""
+    clientId: weftplane-console
   core:
     url: http://weftplane-core:8081
   lens:
@@ -235,6 +250,11 @@ console:
     profile: core
     coreNamespace: weftplane-system
     corePort: 8081
+    # IdP egress when the PKCE flow is enabled. Empty idpNamespace = any
+    # destination (public IdP); set namespace+port for an in-cluster IdP such
+    # as Dex on 5556.
+    idpNamespace: ""
+    idpPort: 443
 
 fleet:
   enabled: true
