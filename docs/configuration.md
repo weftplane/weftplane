@@ -13,7 +13,7 @@ Component values pass through the umbrella chart under their top-level keys —
 change with:
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.1.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -24,25 +24,27 @@ before the chart quotes it (§3.2).
 
 ## 1. Workspaces, projects, and roles
 
-A fresh install has **no workspace yet** unless you redeemed the bootstrap
-token with `wftctl login --bootstrap-token`: that path executes the bootstrap
-checklist itself through Core REST (workspace `default`, project `default`,
-and a workspace-admin binding) and prints report lines such as
-`workspace default: created`. It does **not** print commands to run, and
-`wftctl` has no `iam` command group. If you redeemed the token through the
-Console pickup or raw REST, no workspace exists, so create the first
-workspace, project, and role bindings yourself. With the access token from
-§1.1:
+A fresh install has **no workspace yet** unless the bootstrap checklist ran:
+`wftctl login --bootstrap-token` executes it through Core REST (workspace
+`default`, project `default`, and a workspace-admin binding) and prints report
+lines such as `workspace default: created`. With Core 1.0.6 and later, the
+Console **Session pickup** runs the same checklist; on older Core it only
+opens a session. A raw REST redemption (`POST /v1/auth/bootstrap/session`)
+never runs it. If no checklist ran, create the first workspace, project, and
+role bindings yourself. With a bearer token from §1.1:
 
 ```sh
+# Default plain-HTTP ingress; use https:// behind TLS.
+CORE_URL=http://core.weftplane.local
+
 # 1. First workspace (platform-admin scope; the name must match
 #    ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])$).
-curl -s -X POST https://<core-address>/v1/workspaces \
+curl -s -X POST "$CORE_URL/v1/workspaces" \
   -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"default","displayName":"Default"}'
 
 # 2. First project inside it.
-curl -s -X POST https://<core-address>/v1/workspaces/default/projects \
+curl -s -X POST "$CORE_URL/v1/workspaces/default/projects" \
   -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"default"}'
 ```
@@ -66,9 +68,22 @@ kubectl -n weftplane-system get secret weftplane-core-bootstrap \
   -o jsonpath='{.data.token}' | base64 -d
 ```
 
-There are two ways to redeem it. The Console's session pickup accepts the
-token directly (the umbrella enables pickup by default with
-`console.pickupDisabled="0"`):
+Redeem it with the CLI (recommended). Set the context first, then pipe the
+token to `login` so it never lands in argv or shell history:
+
+```sh
+wftctl context set <ctx> server=http://core.weftplane.local workspace=default
+kubectl -n weftplane-system get secret weftplane-core-bootstrap \
+  -o jsonpath='{.data.token}' | base64 -d | wftctl login --bootstrap-token
+wftctl whoami
+```
+
+`login` runs the bootstrap checklist (workspace `default`, project `default`,
+and a workspace-admin binding) and stores a refreshable session in the OS
+keyring.
+
+The Console's **Session pickup** accepts the same token (the umbrella enables
+pickup by default with `console.pickupDisabled="0"`):
 
 ```text
 POST /auth/session/pickup
@@ -77,24 +92,29 @@ X-Weftplane-Console: 1
 ```
 
 The `X-Weftplane-Console: 1` header is required by the Console BFF's CSRF
-guard (a request without it returns `403 csrf-missing-header`).
+guard (a request without it returns `403 csrf-missing-header`). The token is
+single-use: pick one redemption path. With Core 1.0.6 and later the Console
+pickup also provisions the default workspace/project/admin binding; on older
+Core it does not.
 
-or redeem it over Core's REST API and receive a short-lived access token:
+Or redeem it over Core's REST API and receive a short-lived access token.
+The default ingress is plain HTTP; use `https://` behind TLS:
 
 ```sh
+CORE_URL=http://core.weftplane.local
 # Read the token into a 0600 file and build the body from it, so it stays
 # out of argv and shell history:
 kubectl -n weftplane-system get secret weftplane-core-bootstrap \
   -o jsonpath='{.data.token}' | base64 -d > boot-token.txt
 chmod 600 boot-token.txt
 python3 -c 'import json,sys;print(json.dumps({"token":open(sys.argv[1]).read().strip(),"client":"cli"}))' boot-token.txt > bootstrap.json
-curl -s -X POST https://<core-address>/v1/auth/bootstrap/session \
+curl -s -X POST "$CORE_URL/v1/auth/bootstrap/session" \
   -H 'Content-Type: application/json' --data @bootstrap.json
 rm -f boot-token.txt bootstrap.json
 # -> {"accessToken":"…","refreshToken":"…"}
 ```
 
-The token is single-use: redemption burns it, so pick one path. The returned
+The raw REST path does **not** run the bootstrap checklist. The returned
 access token is short-lived; export it as `$WFTCTL_TOKEN` for the REST calls
 below. (The Console's default origin is `http://console.weftplane.local` with
 plain-HTTP ingress and `console.cookieSecure="0"`,
@@ -107,12 +127,12 @@ mandatory expiry — default 90 days, capped at 365):
 
 ```sh
 # 1. Create the service account — workspace is in the path, not the body.
-curl -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts \
+curl -X POST "$CORE_URL/v1/workspaces/<workspace>/service_accounts" \
   -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"<sa-name>"}'
 
 # 2. Mint its API token (default expiry 90 days, max 365).
-curl -X POST https://<core-address>/v1/workspaces/<workspace>/service_accounts/<sa-uuid>/tokens \
+curl -X POST "$CORE_URL/v1/workspaces/<workspace>/service_accounts/<sa-uuid>/tokens" \
   -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"<token-name>"}'
 # -> {"token":"wfp_…", ...} — shown once, never re-emitted; store 0600.
@@ -138,7 +158,7 @@ the raw keyring value as a bearer token (it is wrapped; see
 Bind a subject to a role in a workspace:
 
 ```sh
-curl -X POST https://<core-address>/v1/workspaces/<workspace>/role_bindings \
+curl -X POST "$CORE_URL/v1/workspaces/<workspace>/role_bindings" \
   -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
   -d '{"scope":"workspace","role":{"name":"publisher"},"subject":{"type":"service_account","id":"<sa-uuid>"}}'
 ```
@@ -169,34 +189,63 @@ reserved surface with explainer text in this release.
 ### 2.1 Register a workload cluster
 
 The umbrella chart installs the management plane; the **Agent** chart is not
-part of it and is installed in each workload cluster ([Installation](installation.md)).
+part of it and is installed in each workload cluster
+([Installation §9](installation.md#9-cluster-registration-and-the-agent)).
 Registration mints the cluster record and a **single-use `wfp_abt_`
 agent-bootstrap token in one transaction** (distinct from the admin
-`wfp_boot_` token):
+`wfp_boot_` token), and stages the token in the target namespace:
 
 ```sh
-curl -X POST https://<core-address>/v1/clusters \
-  -H "Authorization: Bearer $WFTCTL_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name":"<cluster-name>"}'
+wftctl cluster register --name <cluster-name> --namespace <ns>
 ```
+
+The cluster name must be byte-identical to the Agent chart's `cluster.name`.
+`wftctl agent install` then installs the Agent with the hub CA, the required
+egress CIDRs, and the credential StorageClass; the explicit Helm path is in
+[Installation §9](installation.md#9-cluster-registration-and-the-agent).
 
 List clusters and check their connection status at any time:
 
 ```sh
-curl -H "Authorization: Bearer $WFTCTL_TOKEN" https://<core-address>/v1/clusters
-# [{"id":"…","name":"<cluster-name>","status":"connected","lastSeen":"…"}]
+wftctl cluster list
+# NAME            STATUS       LAST SEEN
+# <cluster-name>  connected    …
 ```
 
 `status` flips to `connected` once the Agent's control stream is up, with
 `lastSeen` refreshing as the agent heartbeats. The Agent verifies Core's
-serving cert against the platform CA: copy `ca.crt` from the management
-cluster's `weftplane-platform-ca` Secret into a ConfigMap named
-`weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace. The
-bootstrap token burns at first registration. There is no re-issue or revoke
-API in this release: if the Agent crashes before persisting its credential,
-register a **new cluster name** to mint a fresh `wfp_abt_` token (the old
-cluster row remains), then update the Agent's `cluster.name` and bootstrap
-Secret to match.
+serving cert against the platform CA: `wftctl agent install` copies `ca.crt`
+from the management cluster's `weftplane-platform-ca` Secret into a ConfigMap
+named `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace.
+
+**Identity mapping.** Gate resolves admission identities through Core
+(`iam.k8s_identity_mappings`). Map the Kubernetes principal to an active Core
+**user** — mappings are principal→user, not principal→platform-role:
+
+```sh
+K8S_PRINCIPAL=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
+
+wftctl cluster map-identity --cluster <cluster-name> \
+  --principal "$K8S_PRINCIPAL" --user <core-user>
+```
+
+An unmapped write is denied with `gate.baseline.identity-mapped`. The manual
+Postgres fallback is in
+[Installation §8](installation.md#map-kubernetes-identities-required-before-agent-crs-are-admitted).
+
+**Cluster lifecycle.**
+
+```sh
+wftctl cluster rotate-token <cluster-name>  # mint a replacement token (shown once)
+wftctl cluster delete <cluster-name>        # revokes the agent cert and bootstrap tokens
+```
+
+`rotate-token` mints a replacement one-time token and displays it once;
+deliver it to the target namespace with `wftctl cluster register --name
+<cluster-name> --namespace <ns>`. `delete` revokes the Agent's certificate and
+every bootstrap token for that cluster (propagation to the control-stream hub
+within 60 seconds) and asks for confirmation (`--yes` skips it). Deleting a
+cluster does not uninstall the Agent release in the workload cluster.
 
 ### 2.2 Bring your own agent runtime
 
@@ -260,7 +309,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.1.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 # The chart mounts key `otlp-bindings` from lens-ingest-token; the hook does
@@ -319,7 +368,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.1.0 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 cat > lens-query-patch.json <<'EOF'
@@ -367,9 +416,10 @@ described in §4.3.
 
 ### 4.1 Policy packs
 
-Gate loads policy packs from the file named by `gate.policyPacksFile` — a
-JSON array of `{"name", "mode", "rules": [...]}`. The chart wires that value
-as the `GATE_POLICIES_FILE` env var only — it does **not** mount a file. The
+Gate loads policy packs at startup from a JSON array of
+`{"name", "mode", "rules": [...]}`. Set them inline with `gate.policyPacks`;
+the umbrella passes the value straight through to the Gate subchart, which
+renders it as a ConfigMap and mounts it at `gate.policyPacksFile`. The
 documented install is baseline-only: absent a pack (or a matching rule),
 every matched CREATE/UPDATE that passes the baseline is denied by
 `gate.baseline.default-deny (no matching policy for this action)` —
@@ -378,13 +428,21 @@ digest/publish baseline only. An artifact-bearing write with no Registry
 record is refused earlier by the baseline's publish-committed /
 not-tombstoned / deploy-visible rules.
 
-To load packs without baking an image, add a ConfigMap-backed volume to the
-Gate Deployment yourself. This validated pack allows `AgentDefinition`
-writes in `wp-demo` (the smoke in [Installation](installation.md)); save it
-as `packs.json`:
+Use a values file — Helm's `--set` comma parsing mangles the JSON:
 
-```json
-[{"name":"allow-demo-definitions","mode":"hard","rules":[{"id":"gate.allow.demo-agentdefinitions","expression":"request.kind == \"AgentDefinition\" && request.namespace == \"wp-demo\"","action":"allow","severity":"info","message":"demo: definitions in wp-demo allowed"}]}]
+```yaml
+# my-values.yaml — allows AgentDefinition writes in wp-demo (the smoke in
+# Installation §10).
+gate:
+  policyPacks: '[{"name":"allow-demo-definitions","mode":"hard","rules":[{"id":"gate.allow.demo-agentdefinitions","expression":"request.kind == \"AgentDefinition\" && request.namespace == \"wp-demo\"","action":"allow","severity":"info","message":"demo: definitions in wp-demo allowed"}]}]'
+```
+
+```sh
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.0 \
+  -n weftplane-system --reuse-values -f my-values.yaml
+
+# Packs load at startup; roll Gate after changing them.
+kubectl -n weftplane-system rollout restart deploy/weftplane-gate
 ```
 
 Rule ids are reverse-DNS dotted. `mode` is `hard` (the verdict is
@@ -393,18 +451,23 @@ enforced) or `audit` (evaluated and recorded without blocking); a rule's
 an approval is granted via Gate's approvals inbox — the Console surfaces
 it). The CEL environment exposes `request{operation, kind, namespace,
 name, username, object}`, `artifact{...}`, `quota{...}`, `now`, and the
-`wp.*` builtins.
+`wp.*` builtins. Gate logs `policy packs loaded … packs=N`.
+
+#### Appendix: out-of-band ConfigMap mount (older charts)
+
+Gate chart 1.0.4 accepts only `gate.policyPacksFile` (an env var) and mounts
+no file. If you are pinned to it, add a ConfigMap-backed volume to the Gate
+Deployment yourself. Save the pack as `packs.json` (the same JSON as above):
 
 ```sh
 kubectl -n weftplane-system create configmap gate-packs --from-file=packs.json=packs.json
 kubectl -n weftplane-system patch deployment weftplane-gate --type strategic -p '{"spec":{"template":{"spec":{"volumes":[{"name":"gate-policies","configMap":{"name":"gate-packs"}}],"containers":[{"name":"gate","env":[{"name":"GATE_POLICIES_FILE","value":"/etc/weftplane-gate/policies/packs.json"}],"volumeMounts":[{"name":"gate-policies","mountPath":"/etc/weftplane-gate/policies","readOnly":true}]}]}}}}'
 ```
 
-Gate logs `policy packs loaded … packs=1`. Packs load at **startup** —
-restart the Deployment after edits. This out-of-band mount is lost when a
-chart upgrade replaces the pod template; re-apply it. Remove it with a
-strategic `$patch: delete` for the env, volume, and volumeMount, then
-delete the ConfigMap:
+Packs load at **startup** — restart the Deployment after edits. This
+out-of-band mount is lost when a chart upgrade replaces the pod template;
+re-apply it. Remove it with a strategic `$patch: delete` for the env, volume,
+and volumeMount, then delete the ConfigMap:
 
 ```sh
 kubectl -n weftplane-system patch deployment weftplane-gate --type strategic -p '{"spec":{"template":{"spec":{"volumes":[{"name":"gate-policies","$patch":"delete"}],"containers":[{"name":"gate","env":[{"name":"GATE_POLICIES_FILE","$patch":"delete"}],"volumeMounts":[{"name":"gate-policies","$patch":"delete"}]}]}}}}'

@@ -56,11 +56,11 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 ## Installation
 
-**Status: v1.1.0 — one-command umbrella install.** The [umbrella chart](chart/weftplane/) installs the whole platform — the eight OCI component charts, the vendored Studio chart, an embedded PostgreSQL datastore, an embedded OCI registry, and Ingress — in a single Helm release. The per-component charts remain published for advanced/BYO installs.
+**Status: v1.2.0 — one-command umbrella install.** The [umbrella chart](chart/weftplane/) installs the whole platform — the eight OCI component charts, the vendored Studio chart, an embedded PostgreSQL datastore, an embedded OCI registry, and Ingress — in a single Helm release. The per-component charts remain published for advanced/BYO installs.
 
 ### Prerequisites
 
-- **Kubernetes 1.33–1.35** — the supported N-2 window; charts declare no `kubeVersion` constraint, but other versions are not validated. The authoritative pinned component set for this release is [`chart/weftplane/Chart.yaml`](chart/weftplane/Chart.yaml); the per-component matrix is [Installation §1.1](docs/installation.md#11-component-versions-current-release-set), and release-level notes are on the [v1.1.0 release page](https://github.com/weftplane/weftplane/releases/tag/v1.1.0).
+- **Kubernetes 1.33–1.35** — the supported N-2 window; charts declare no `kubeVersion` constraint, but other versions are not validated. The authoritative pinned component set for this release is [`chart/weftplane/Chart.yaml`](chart/weftplane/Chart.yaml); the per-component matrix is [Installation §1.1](docs/installation.md#11-component-versions-current-release-set), and release-level notes are on the [v1.2.0 release page](https://github.com/weftplane/weftplane/releases/tag/v1.2.0).
 - **Helm 3.8+** (OCI registry support).
 - **An ingress controller reachable from the cluster** (nginx, AWS ALB, istio, …) — Ingress is on by default; with no controller install with `ingress.enabled=false` and port-forward instead.
 - **A default StorageClass** for the embedded datastore PVCs (Postgres 8Gi, OCI registry 10Gi), unless you pin `postgresql.persistence.storageClassName` / `ociRegistry.persistence.storageClassName`.
@@ -75,7 +75,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 
 Charts and images live in the same GHCR org but in **different tag spaces**:
 
-- **Charts use bare semver:** `--version 1.1.0` for the umbrella (`weftplane`); the component chart packages are their full repository names (`weftplane-core`, `weftplane-registry`, …, `weftplane-console`). The umbrella's `Chart.lock` pins the component chart versions it composes.
+- **Charts use bare semver:** `--version 1.2.0` for the umbrella (`weftplane`); the component chart packages are their full repository names (`weftplane-core`, `weftplane-registry`, …, `weftplane-console`). The umbrella's `Chart.lock` pins the component chart versions it composes.
 - **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v<version>` (plus `:latest`). Never pull an image at a bare semver — that tag belongs to the chart. Two naming exceptions: the Console **image** package is bare `console`, and Studio chart 1.0.1 defaults to image tag `v1.0.0`.
 
 All component images are multi-arch (linux/amd64 + linux/arm64).
@@ -84,7 +84,7 @@ All component images are multi-arch (linux/amd64 + linux/arm64).
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.1.0 -n weftplane-system --create-namespace
+  --version 1.2.0 -n weftplane-system --create-namespace
 ```
 
 Helm runs the pre-install `weftplane-secret-bootstrap` hook — which generates
@@ -184,22 +184,22 @@ Finish with a liveness check: `kubectl -n weftplane-system port-forward svc/weft
 Weftplane ships as standard OCI artifacts — charts and multi-arch images in GHCR — so an offline install uses the same artifacts through a mirror rather than a separate distribution:
 
 1. **Mirror the artifacts.** Copy the umbrella chart and its nine component charts (eight OCI dependencies plus the vendored Studio chart) and the images from `ghcr.io/weftplane` into your private registry with your standard OCI tooling. The design doc's air-gapped scenario ([docs/design/design-platform.md §10 S6](docs/design/design-platform.md)) assumes a private OCI registry mirror as the substrate.
-2. **Mirror the runtime images.** The nine component images, plus `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and `alpine/openssl:3.5.10` (the two hook images). Point Helm at the mirror for chart pulls (`helm registry login <mirror>`, then `helm install … oci://<mirror>/weftplane --version 1.1.0`) and set the image repository values (or a mirrored-registry `imagePullSecrets`) so rendered pods pull from the mirror. Note the charts' image-pull-credential support differs: core, registry, gate, gateway, lens, operator, and studio accept an `imagePullSecrets` value; fleet, console, and agent do not, and the embedded Postgres/OCI and hook pods have no `imagePullSecrets` field — deliver node-level credentials or serve those images from the mirror.
+2. **Mirror the runtime images.** The nine component images, plus `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and `alpine/openssl:3.5.10` (the two hook images). Point Helm at the mirror for chart pulls (`helm registry login <mirror>`, then `helm install … oci://<mirror>/weftplane --version 1.2.0`) and set the image repository values (or a mirrored-registry `imagePullSecrets`) so rendered pods pull from the mirror. Note the charts' image-pull-credential support differs: core, registry, gate, gateway, lens, operator, and studio accept an `imagePullSecrets` value; fleet, console, and agent do not, and the embedded Postgres/OCI and hook pods have no `imagePullSecrets` field — deliver node-level credentials or serve those images from the mirror.
 3. **Secrets are still automatic.** The install hooks create the CA, certs, signing keys, tokens, and DSN Secrets from the mirrored images; you do not pre-provision them on the default path. To reuse a pre-provisioned CA, stage `bootstrap.secretBootstrap.platformCASecret`; to use an external database, pre-create its admin Secret ([Installation](https://weftplane.github.io/weftplane/installation/)).
-4. **Distribute PKI to workload clusters out-of-band.** The agent's platform-CA ConfigMap (`weftplane-platform-ca`, key `ca.crt` — the agent refuses to boot TLS without it) is copied from the management cluster with your normal PKI process ([Installation §8](https://weftplane.github.io/weftplane/installation/#8-cluster-registration-and-the-agent)).
+4. **Distribute PKI to workload clusters out-of-band.** The agent's platform-CA ConfigMap (`weftplane-platform-ca`, key `ca.crt` — the agent refuses to boot TLS without it) is copied from the management cluster with your normal PKI process ([Installation §9](https://weftplane.github.io/weftplane/installation/#9-cluster-registration-and-the-agent)).
 5. **Stay egress-free.** The Weft Agent holds one outbound connection to Core's agent hub (in-cluster endpoint in the air-gapped scenario), and the only external egress in the S6 target is the LLM providers themselves; mirror `gateway.providerEgress` endpoints if agents must reach model APIs through the mirror.
 
 There is no dedicated offline-bundle tooling published in the current release — the path above is the documented registry-mirror pattern.
 
 ## Documentation
 
-- **[Installation](https://weftplane.github.io/weftplane/installation/)** ([`docs/installation.md`](docs/installation.md)) — the v1.1.0 install story end-to-end: one-command umbrella install, embedded datastores, exposure and controllers, secrets, external DB, Studio, cluster registration, upgrades, air-gap.
+- **[Installation](https://weftplane.github.io/weftplane/installation/)** ([`docs/installation.md`](docs/installation.md)) — the v1.2.0 install story end-to-end: one-command umbrella install, embedded datastores, exposure and controllers, secrets, external DB, Studio, cluster registration, upgrades, air-gap.
 - **[Configuration](https://weftplane.github.io/weftplane/configuration/)** ([`docs/configuration.md`](docs/configuration.md)) — day-1 configuration: workspaces and roles, agent runtimes, Lens telemetry, Gate policy, Gateway runtime.
 - **[Administration](https://weftplane.github.io/weftplane/administration/)** ([`docs/administration.md`](docs/administration.md)) — the deep value reference and day-2 operations on any conformant cluster. The root-level [`ADMINISTRATION.md`](ADMINISTRATION.md) is a stub pointing here.
 - **[Architecture](https://weftplane.github.io/weftplane/architecture/)** ([`docs/architecture.md`](docs/architecture.md)) — the component map, trust model, state stores, and request paths.
 - [`docs/design/design-platform.md`](docs/design/design-platform.md) — the platform design record (retained for reference): contract index, decision log, risks.
 - [`docs/`](docs/) — docs-site source (MkDocs).
-- Release notes per component on GitHub Releases (e.g. the [v1.1.0 umbrella release](https://github.com/weftplane/weftplane/releases/tag/v1.1.0)).
+- Release notes per component on GitHub Releases (e.g. the [v1.2.0 umbrella release](https://github.com/weftplane/weftplane/releases/tag/v1.2.0)).
 - Local development: `make local-up` in this repo boots the T0 topology on kind (hermetic dev datastores; dev-only, not a production path) — see [`deploy/local/`](deploy/local/).
 
 ## Community
@@ -213,7 +213,7 @@ There is no dedicated offline-bundle tooling published in the current release �
 
 ## Status
 
-**Status: production-ready.** Weftplane v1.1.0 (released 2026-12-10; v1.0.0 GA 2026-11-27) is validated end-to-end: air-gapped offline install, the one-command umbrella chart, durable Postgres-backed datastores, and a full agent lifecycle proof — workspace → definition → publish → policy gate → sandboxed run → dual-grader evaluation (LLM judge + JSON schema) → per-grader run leases → results and transcripts persisted → clean teardown. Platform REST APIs are stable at `/v1`; the `agents.weftplane.io` CRDs are `v1alpha1`.
+**Status: production-ready.** Weftplane v1.2.0 (released 2026-12-11; v1.0.0 GA 2026-11-27) is validated end-to-end: air-gapped offline install, the one-command umbrella chart, durable Postgres-backed datastores, and a full agent lifecycle proof — workspace → definition → publish → policy gate → sandboxed run → dual-grader evaluation (LLM judge + JSON schema) → per-grader run leases → results and transcripts persisted → clean teardown. Platform REST APIs are stable at `/v1`; the `agents.weftplane.io` CRDs are `v1alpha1`.
 
 v1.1.0 (2026-12-10) makes the umbrella chart the supported install: one Helm release deploys the full stack with an embedded PostgreSQL datastore, an embedded OCI registry, automatic secret bootstrap, an automatic database contract, and Ingress exposure on by default (no NodePorts). It composes the current component set — core 1.0.5, gate 1.0.4, gateway 1.0.1, lens 1.0.1, registry 1.0.2, console 1.0.5, fleet 1.0.2, operator 1.0.2, and the vendored Studio 1.0.1 (disabled by default).
 
