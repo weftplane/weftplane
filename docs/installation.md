@@ -27,7 +27,7 @@ reference are [Administration](administration.md).
   Log Helm in only for private mirrors.
 - **An OIDC issuer** (recommended, not required). Without one, bootstrap-token
   and API-token auth still work; browser SSO is disabled.
-- **`wftctl` 1.0.3** — the CLI release matching this chart (it ships the
+- **`wftctl` 1.0.4** — the CLI release matching this chart (it ships the
   `context`, `login --bootstrap-token`, `cluster`, and `agent` verbs) — and
   **`cosign`** for artifact/publish flows. The install itself needs neither.
   `wftctl` ships as release assets on the
