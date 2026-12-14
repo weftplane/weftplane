@@ -105,7 +105,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   ```sh
   kubectl -n weftplane-system get job weftplane-gate-vwc-cabundle
   kubectl -n weftplane-system logs job/weftplane-gate-vwc-cabundle
-  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
+  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
     -n weftplane-system --reuse-values
   ```
 
@@ -316,8 +316,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** kubelet: `failed to fetch anonymous token … 401 Unauthorized`.
 - **Cause:** the image tag does not exist publicly. Charts and images live
-  in **different tag spaces** — bare `1.0.6` is the chart tag, the image
-  tag is `v1.0.6`. Two special cases: the Console **image** package is
+  in **different tag spaces** — bare `1.0.7` is the chart tag, the image
+  tag is `v1.0.7`. Two special cases: the Console **image** package is
   bare `console` (`ghcr.io/weftplane/console:v1.0.7`), and the Studio image
   is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart is 1.0.1; its
   default image tag stays `v1.0.0`).
@@ -485,9 +485,11 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** binding an SA to `admin` or `approver` is rejected.
 - **Cause:** platform policy — those roles are human-only.
-- **Fix:** grant the SA `publisher` (workspace scope). Verification that
-  this is working: SA `whoami` → 403 on platform surfaces is **expected**;
-  workspace-scoped calls (e.g. the projects list) return 200.
+- **Fix:** grant the SA `publisher` (workspace scope). SA `whoami` returns
+  200 with the SA's own bindings (authn-only since Core 1.0.7), and
+  workspace-scoped calls (e.g. the projects list) return 200; the rejected
+  `admin`/`approver` binding is the signal that the human-only policy is
+  working.
 
 ### OIDC routes return 503 `oidc-unconfigured`
 
@@ -750,12 +752,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   cert against system roots and reports absent (`curl` rc=60 while
   `curl -k` → 200 is diagnostic evidence only). With `CORE_GATE_URL`
   empty the reachability leg is a TCP dial to the Service endpoint.
-- **Fix:** the umbrella ships Core **1.0.6** and stages
+- **Fix:** the umbrella ships Core **1.0.7** and stages
   `CORE_GATE_CA` in `core-spoke-clients` via the secret-bootstrap hook;
   verify the Secret carries `CORE_GATE_CA` and that Core was rolled after
   any manual change (a Secret change needs a Core pod restart), and check
   the VWC in both modes. On a hand-staged install, upgrade Core to
-  **1.0.6** (chart and image; 1.0.4 fixes the PEM-body trust but not the
+  **1.0.7** (chart and image; 1.0.4 fixes the PEM-body trust but not the
   mounted-path shape). The probe runs at startup and every 5 minutes —
   restart the Core pod or wait after the upgrade.
 
@@ -1045,7 +1047,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the cluster list route does not exist.
 - **Cause:** Core < 1.0.3 had no list route.
-- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.6) — the route
+- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.7) — the route
   returns `[{"id","name","status","lastSeen"}]`. On older cores, verify
   the agent via the `iam.clusters` row (`status=connected`, fresh
   `last_seen_at`) and clean Fleet relay logs.

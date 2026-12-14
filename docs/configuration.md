@@ -13,7 +13,7 @@ Component values pass through the umbrella chart under their top-level keys —
 change with:
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -182,9 +182,9 @@ Two rules reject malformed binds with a 422:
 
 One more constraint is policy, not syntax: **service accounts cannot hold
 `admin` or `approver`** — those roles are human-only. Grant a service
-account `publisher` (workspace scope) for automation; `whoami` as a service
-account returns 403 on platform surfaces (expected) while workspace-scoped
-calls succeed.
+account `publisher` (workspace scope) for automation. `GET /v1/whoami` is
+authn-only, so an SA API token gets 200 with the SA's own bindings, and
+workspace-scoped calls succeed.
 
 ### 1.3 Console visibility
 
@@ -339,7 +339,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 # The chart mounts key `otlp-bindings` from lens-ingest-token; the hook does
@@ -398,7 +398,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 cat > lens-query-patch.json <<'EOF'
@@ -470,7 +470,7 @@ gate:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
