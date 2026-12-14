@@ -1,3 +1,26 @@
+# weftplane (umbrella) — v1.2.2
+
+Released 2026-12-14. Corrective release on the v1.2.1 OIDC/SSO train:
+Core 1.0.7 fixes `whoami` authorization for ordinary users, and `wftctl`
+1.0.6 fixes RFC 8628 device-flow polling. No chart-template changes beyond
+the dependency bump and version.
+
+## Changed
+
+- Core dependency bumped to chart 1.0.7 (`weftplane-core:v1.0.7`).
+  `GET /v1/whoami` is now authn-only: any authenticated principal receives
+  its own bindings, including workspace- and project-scope users and users
+  with no binding. Previously the route evaluated `workspace.read` against
+  the platform target, so `wftctl whoami` and the Console's Lens gate
+  returned 403 for ordinary users. The handler still lists only the
+  caller's bindings.
+- Docs pin `wftctl` 1.0.6, which honors RFC 8628 `authorization_pending`
+  and `slow_down` responses during device login instead of treating them
+  as failures (HTTP 400). Device-flow behavior for issuers without the
+  `groups` scope is unchanged.
+
+---
+
 # weftplane (umbrella) — v1.2.1
 
 Released 2026-12-12. Wires OIDC/SSO end to end: the umbrella now passes

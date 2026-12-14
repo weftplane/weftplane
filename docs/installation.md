@@ -29,7 +29,7 @@ reference are [Administration](administration.md).
   and API-token auth still work; browser SSO is disabled. To enable Console SSO
   and `wftctl login` against your IdP, see
   [Identity, SSO, and access](identity.md).
-- **`wftctl` 1.0.5** — the CLI release matching this chart (it ships the
+- **`wftctl` 1.0.6** — the CLI release matching this chart (it ships the
   `context`, `login --bootstrap-token`, `cluster`, and `agent` verbs) — and
   **`cosign`** for artifact/publish flows. The install itself needs neither.
   `wftctl` ships as release assets on the
@@ -39,13 +39,13 @@ reference are [Administration](administration.md).
 
 ### 1.1 Component versions (current release set)
 
-The umbrella chart **1.2.1** targets the following released components.
+The umbrella chart **1.2.2** targets the following released components.
 Components version independently; the table is the set for this release
 train.
 
 | Component | Chart | Image | Default exposure |
 |---|---|---|---|
-| `core` | `weftplane-core` 1.0.6 | `weftplane-core:v1.0.6` | `core.<domain>` → 8081 |
+| `core` | `weftplane-core` 1.0.7 | `weftplane-core:v1.0.7` | `core.<domain>` → 8081 |
 | `gate` | `weftplane-gate` 1.0.5 | `weftplane-gate:v1.0.5` | internal only (9443) |
 | `gateway` | `weftplane-gateway` 1.0.1 | `weftplane-gateway:v1.0.1` | `gateway.<domain>` → 8443 |
 | `lens` | `weftplane-lens` 1.0.1 | `weftplane-lens:v1.0.1` | internal only |
@@ -65,12 +65,12 @@ The umbrella also installs two datastores and two bootstrap hook images:
 
 Charts and images share the GHCR org but use **different tag spaces**:
 
-- **Charts use bare semver:** `--version 1.2.1` for the umbrella,
-  `--version 1.0.6` for core, and so on. Chart package names are the full
+- **Charts use bare semver:** `--version 1.2.2` for the umbrella,
+  `--version 1.0.7` for core, and so on. Chart package names are the full
   repository names (`weftplane-core`, `weftplane-registry`, …), except the
   umbrella itself, which is `weftplane`.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.6`.
-  Never pull an image at a bare `1.0.6` — that tag belongs to the chart.
+- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.7`.
+  Never pull an image at a bare `1.0.7` — that tag belongs to the chart.
 - Two naming exceptions: the Console **image** package is bare `console`
   (`ghcr.io/weftplane/console:v1.0.7`); the Studio chart 1.0.1's default
   image tag is `v1.0.0` (there is no `v1.0.1` Studio image).
@@ -153,7 +153,7 @@ and point the bootstrap hook at the external admin:
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.1 -n weftplane-system --create-namespace \
+  --version 1.2.2 -n weftplane-system --create-namespace \
   --set postgresql.enabled=false \
   --set externalDatabase.enabled=true \
   --set externalDatabase.host=my-db.example.com \
@@ -187,7 +187,7 @@ and [§4.2 OCI backend](appendix-datastore.md#42-oci-distribution-backend-bcrypt
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.1 -n weftplane-system --create-namespace
+  --version 1.2.2 -n weftplane-system --create-namespace
 ```
 
 The release name is `weftplane` and the documented namespace is
@@ -314,7 +314,7 @@ To reuse a pre-provisioned CA, create a Secret holding `ca.crt` and
 kubectl -n weftplane-system create secret generic weftplane-platform-ca \
   --from-file=ca.crt=ca.crt --from-file=ca.key=ca.key
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.1 -n weftplane-system --create-namespace \
+  --version 1.2.2 -n weftplane-system --create-namespace \
   --set bootstrap.secretBootstrap.platformCASecret=weftplane-platform-ca
 ```
 
@@ -618,7 +618,7 @@ requires the first-run admin to exist. Enable it after
 
    ```sh
    helm upgrade weftplane oci://ghcr.io/weftplane/weftplane \
-     --version 1.2.1 -n weftplane-system --reuse-values \
+     --version 1.2.2 -n weftplane-system --reuse-values \
      --set studio.enabled=true \
      --set studio.networkPolicy.probeCIDR=<node-or-pod-cidr>
    ```

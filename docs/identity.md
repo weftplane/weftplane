@@ -58,7 +58,7 @@ group membership is replaced with the claim's set at session creation.
 
 Many IdPs only emit `groups` when the client asks for the `groups` scope
 (Dex does; Keycloak does when the mapper lives on a scope named `groups`).
-The Console requests `openid profile email groups`. `wftctl` 1.0.5 requests
+The Console requests `openid profile email groups`. `wftctl` 1.0.6 requests
 `groups` only when the issuer's discovery document advertises it (device flow
 and `--browser` PKCE), so group bindings apply to CLI sessions on IdPs that
 offer the scope; issuers without it behave as before.
@@ -148,7 +148,7 @@ The built-in role names are `admin`, `publisher`, `deployer`, `approver`,
 
 | Action | admin | publisher | deployer | approver | viewer |
 |---|---|---|---|---|---|
-| workspace.read / project.read / whoami | yes | yes | yes | yes | yes |
+| workspace.read / project.read | yes | yes | yes | yes | yes |
 | workspace.create / platform bindings / users / clusters | platform admin only | — | — | — | — |
 | project.create · IAM bindings/roles · service accounts · API tokens · webhooks · workspace audit | yes | — | — | — | — |
 | artifact.read | yes | yes | yes | yes | yes |
@@ -158,6 +158,9 @@ The built-in role names are `admin`, `publisher`, `deployer`, `approver`,
 | logs.read | yes | yes | yes | yes | — |
 | approval.decide | yes | — | — | yes | — |
 | audit.read (workspace) | yes | — | — | — | — |
+
+`GET /v1/whoami` is authn-only and not role-gated: any authenticated
+principal — user or service account — receives its own bindings.
 
 `auditor` is a separate built-in: it can read audit, Gate decisions, and
 verification reports, and has **no write actions**. The workspace `admin` role
@@ -458,7 +461,7 @@ and use an `https://` `console.url` with a matching `https://` redirect URI.
 `wftctl` always uses the fixed public client id `wftctl`; it is not
 configurable. Register that client (or share one public client id as above)
 with the IdP. The IdP must advertise a `device_authorization_endpoint` for the
-default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.5 requests
+default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.6 requests
 the `groups` scope only when the issuer's discovery advertises it, so IdP group
 bindings apply to CLI sessions where the scope exists. CLIs 1.0.0–1.0.4 request
 `openid offline_access` and do not request `groups`.
@@ -622,7 +625,7 @@ console:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.1 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
@@ -639,7 +642,7 @@ privileges.
 
 Dex v2.45.0+ honors `staticPasswords[].groups` and includes them in the ID
 token when the client requests the `groups` scope. The Console requests
-`openid profile email groups`, and `wftctl` 1.0.5 requests it when advertised,
+`openid profile email groups`, and `wftctl` 1.0.6 requests it when advertised,
 so the example above creates the Core groups `platform-admins` and `team-a` on
 first login. Bind `platform-admins` once to grant team-wide access (§3.5):
 
@@ -726,7 +729,7 @@ identical everywhere.
 - **Groups.** Create a client scope named `groups` (dedicated, or added as a
   default scope on the client) with an **oidc-group-membership-mapper**:
   claim name `groups`, `id.token.claim` true, and "Full group path" off
-  (`full.path: false`). Because the scope is named `groups`, `wftctl` 1.0.5's
+  (`full.path: false`). Because the scope is named `groups`, `wftctl` 1.0.6's
   conditional request resolves and the CLI's ID token carries the plain group
   names. Core syncs them with `source: oidc`.
 - **CLI.** Enable the Device Authorization Grant on a public client with id

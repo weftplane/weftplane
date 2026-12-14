@@ -9,14 +9,14 @@ Every component can be disabled or overridden.
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.1 -n weftplane-system --create-namespace
+  --version 1.2.2 -n weftplane-system --create-namespace
 ```
 
 One umbrella release per cluster: the Gate and Operator
 ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a
 second release in another namespace would collide on them.
 
-The matching CLI is `wftctl` 1.0.5, from the
+The matching CLI is `wftctl` 1.0.6, from the
 [weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases).
 
 The supported default namespace is `weftplane-system` (values that depend on
