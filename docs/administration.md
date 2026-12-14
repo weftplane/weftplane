@@ -604,7 +604,7 @@ Several values depend on the namespace — see §4.3.
   owns the Ingress resources.
 - `networkPolicy.profile: core`, `coreNamespace: weftplane-system`,
   `corePort: 8081`; `idpNamespace` empty means any IdP destination, and
-  `idpPort` defaults to 443 (set `weftplane-system`/`5556` for Dex).
+  `idpPort` defaults to 443 (set `keycloak`/`8080` for an in-cluster Keycloak, or `weftplane-system`/`5556` for Dex).
 
 **Studio (`studio.*`) — optional**
 
@@ -741,8 +741,9 @@ The platform's internal conventions:
   exact `iss` Core accepts, and Core fetches
   `<issuer>/.well-known/openid-configuration` plus JWKS from it, so the issuer
   must be reachable from Core. `core.config.idpAudience` (default `wftctl`) is
-  the audience the ID token's `aud` must contain; with Dex, `aud` is the client
-  id, so the audience equals `console.idp.clientId`. To support both Console
+  the audience the ID token's `aud` must contain; Keycloak puts the client id
+  in `aud` by default, and with Dex `aud` is the client id, so the audience
+  equals `console.idp.clientId`. To support both Console
   SSO and `wftctl login`, register one public client id `wftctl` (the CLI's
   fixed client id) and set `console.idp.clientId` to it; a Console-only IdP may
   use any client id as long as the audience matches.
@@ -751,7 +752,7 @@ The platform's internal conventions:
   id `wftctl` (`--issuer` overrides the context issuer); the Console uses
   authorization code + PKCE. The first sign-in JIT-provisions the Core user
   and syncs the `groups` claim into Core groups (effective at the next login).
-  The full procedure, with Dex and Keycloak examples, is in
+  The full procedure, with a Keycloak worked example and a Dex lab alternative, is in
   [Identity, SSO, and access](identity.md). `wftctl login --bootstrap-token`
   covers first-run onboarding (§6.1).
 - **API tokens.** Tokens carry mandatory expiry — the default is 90

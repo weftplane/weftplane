@@ -486,7 +486,7 @@ delete CRDs on upgrade or uninstall ([§12](#12-upgrades-and-rollback)).
 | `config.gateURL` | `https://weftplane-gate:9443` | Gate's policy 9443 listener |
 | `config.fleetURL` | `https://weftplane-fleet:9443` | Arms the Fleet relay (TLS in-cluster) |
 | `config.idpIssuer` | empty | OIDC disabled; bootstrap/API-token auth works. Set it to the exact issuer Core accepts (Core fetches discovery/JWKS from it) — see [Identity](identity.md) |
-| `config.idpAudience` | `wftctl` | ID-token audience Core accepts (`aud` must contain it); for Dex set it to `console.idp.clientId`. The CLI's client id is fixed at `wftctl`, so a shared Console+CLI client must use that id |
+| `config.idpAudience` | `wftctl` | ID-token audience Core accepts (`aud` must contain it); Keycloak puts the client id in `aud` by default, and Dex sets `aud` to `console.idp.clientId`. The CLI's client id is fixed at `wftctl`, so a shared Console+CLI client must use that id |
 | `config.policyEnforced` | empty | Leave empty — Core probes Gate and reports `policyEnforced` on `/readyz` |
 | `config.trustedProxyHops` | `1` | One ingress in front of Core |
 | `database.existingSecret` / `.secretKey` | `weftplane-core-db` / `url` | DSN Secret |
@@ -574,7 +574,7 @@ external path ([§7](#7-exposure)).
 | `idp.tokenUrl` | empty | BFF-facing token endpoint (called server-side; an in-cluster URL is fine) |
 | `idp.clientId` | `wftctl` | Public client id registered with the IdP; `wftctl` is required for CLI login and works for Console SSO too. A Console-only IdP may use another id (match `config.idpAudience`) |
 | `networkPolicy.idpNamespace` | empty | Namespace of an in-cluster IdP for Console egress; empty = any destination (public IdP) |
-| `networkPolicy.idpPort` | `443` | IdP port for the egress policy; use `5556` for Dex |
+| `networkPolicy.idpPort` | `443` | IdP port for the egress policy; use `8080` for an in-cluster Keycloak or `5556` for Dex |
 | `lens.queryUrl` | empty | `/v1/lens/*` routes 503 until Lens's query API is enabled |
 | `pickupDisabled` | `"0"` | Session-pickup login is **enabled** (the component chart defaults it off) |
 | `cookieSecure` | `"0"` | Demo-friendly for plain HTTP; set `"1"` behind TLS |
@@ -588,7 +588,7 @@ TLS ingress, set `console.cookieSecure=1` and (optionally)
 together, and set `core.config.idpIssuer` (and usually
 `core.config.idpAudience`); for an in-cluster IdP also set
 `console.networkPolicy.idpNamespace` and `console.networkPolicy.idpPort`.
-The full procedure, including Dex and Keycloak examples, is in
+The full procedure, including a Keycloak worked example and a Dex lab alternative, is in
 [Identity, SSO, and access](identity.md).
 
 ### 6.9 Studio
