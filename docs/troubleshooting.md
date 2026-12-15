@@ -499,6 +499,39 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** set the issuer, or keep using bootstrap/API-token auth — both
   work without OIDC by design.
 
+### CLI device login fails with `Missing parameter: code_challenge_method`
+
+- **Symptom:** `wftctl login` against a Keycloak client returns HTTP 400
+  from the device authorization endpoint with that message.
+- **Cause:** the client sets `pkce.code.challenge.method = S256`, but the
+  CLI is 1.0.6 or earlier and does not send PKCE.
+- **Fix:** upgrade `wftctl` to 1.0.7+, or leave PKCE unset on the client.
+  Keycloak 26 with PKCE enforced is the common case; the Console already
+  sends PKCE.
+
+### Console returns 502 `idp-exchange-failed` with an in-cluster Keycloak
+
+- **Symptom:** the browser reaches Keycloak and signs in, but the callback
+  fails with 502, or Core rejects the ID token while Keycloak itself works.
+- **Cause:** Core and the Console BFF cannot reach the issuer hostname.
+  With `hostname.strict`, Keycloak advertises its configured hostname; if
+  that name resolves only on the workstation, in-cluster fetches fail. A
+  Keycloak install's own ingress NetworkPolicy may also block
+  `weftplane-system`.
+- **Fix:** make the issuer hostname resolve in-cluster (split-horizon DNS
+  or a host alias), set `console.networkPolicy.idpNamespace`/`idpPort`, and
+  allow `weftplane-system` on the Keycloak service port in Keycloak's
+  ingress NetworkPolicy.
+
+### Keycloak rejects a username that exists
+
+- **Symptom:** sign-in says "Invalid username or password" although the
+  user exists.
+- **Cause:** the realm has **Email as username** enabled, so the stored
+  username is the user's email address.
+- **Fix:** sign in with the email address, or create users before enabling
+  that policy.
+
 ## 3. Admission and policy
 
 ### Every admission decision denies

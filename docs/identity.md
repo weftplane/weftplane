@@ -113,10 +113,14 @@ wftctl whoami
 
 The CLI discovers the IdP from `<issuer>/.well-known/openid-configuration`
 and requires the IdP to advertise a `device_authorization_endpoint`. It refuses
-a device code whose lifetime exceeds 900 seconds. `wftctl login --browser`
-uses authorization code + PKCE over a loopback redirect instead (it falls back
-to the device flow if it cannot bind a loopback listener). The resulting ID
-token is exchanged at Core exactly as the Console's is.
+a device code whose lifetime exceeds 900 seconds. `wftctl` 1.0.7 and later
+send PKCE S256 on the device authorization request when the issuer advertises
+it (Keycloak does), which is required by clients that enforce PKCE; 1.0.6 and
+earlier send no PKCE. `wftctl login --browser` uses authorization code + PKCE
+over a loopback redirect instead (it falls back to the device flow if it
+cannot bind a loopback listener). `--print-code` prints the approval screen
+immediately for headless use. The resulting ID token is exchanged at Core
+exactly as the Console's is.
 
 The issuer the CLI uses must be the **same issuer Core verifies**, because
 Core matches `iss` exactly. The CLI must also be able to reach that URL; see
@@ -393,7 +397,7 @@ bootstrap-token and API-token auth keep working.
 | `console.idp.clientId` | Public client id registered with the IdP. Default `wftctl`, matching the CLI so one client serves both. |
 | `console.console.url` | Public Console origin; the IdP redirect URI must be exactly `<console.url>/auth/callback`. |
 | `console.networkPolicy.idpNamespace` | Namespace of an in-cluster IdP for the Console's egress policy. Empty = any destination (public IdP). |
-| `console.networkPolicy.idpPort` | IdP port for the egress policy. Default `443`; use `5556` for Dex. |
+| `console.networkPolicy.idpPort` | IdP port for the egress policy. Default `443`; use `8080` for an in-cluster Keycloak or `5556` for Dex. |
 | `console.cookieSecure` / `console.csp.upgradeInsecureRequests` | Set `"1"` / `true` behind TLS. |
 
 A partial `console.idp` configuration fails the render: setting
@@ -420,6 +424,15 @@ cluster), or expose the IdP under one URL that resolves both in-cluster and
 from your workstation (split-horizon DNS) and use that single URL as the
 issuer everywhere.
 
+Keycloak with `hostname.strict` advertises the configured hostname, so an
+in-cluster Keycloak addressed by an external name needs that name to resolve
+inside the cluster too — split-horizon DNS or an equivalent host alias — for
+Core's discovery/JWKS fetch and the BFF's token exchange. The browser must
+also resolve the same hostname to reach the authorization endpoint. If the
+Keycloak install ships its own ingress NetworkPolicy, allow the
+`weftplane-system` namespace on the Keycloak service port; otherwise both
+fetches time out even though DNS resolves.
+
 ### 4.3 Redirect URI
 
 Register exactly `<console.url>/auth/callback` with the IdP — for example
@@ -434,11 +447,11 @@ host or enable TLS, update `console.url` and re-register the redirect URI.
 Core accepts an ID token when `aud` contains `core.config.idpAudience`. How
 `aud` is populated is IdP-specific:
 
-- **Dex** sets `aud` to the client id. Set `core.config.idpAudience` equal to
-  `console.idp.clientId`.
 - **Keycloak** puts the client id in `aud` by default; add an audience mapper
   if you want a custom audience value, then set `core.config.idpAudience` to
   match.
+- **Dex** sets `aud` to the client id. Set `core.config.idpAudience` equal to
+  `console.idp.clientId`.
 - If one client serves both the Console and the CLI, use its id for both
   `console.idp.clientId` and `core.config.idpAudience`.
 
@@ -466,19 +479,180 @@ the `groups` scope only when the issuer's discovery advertises it, so IdP group
 bindings apply to CLI sessions where the scope exists. CLIs 1.0.0–1.0.4 request
 `openid offline_access` and do not request `groups`.
 
-## 5. Dex worked example
+`wftctl` 1.0.7 and later send PKCE S256 on the device authorization request
+when discovery advertises `code_challenge_methods_supported` (Keycloak does),
+and send the matching `code_verifier` when polling the token endpoint. This is
+required when the client enforces PKCE — for example a Keycloak client with
+`pkce.code.challenge.method = S256`. Earlier CLI builds omit PKCE and fail
+against such a client with `Missing parameter: code_challenge_method`; either
+upgrade to 1.0.7+ or leave PKCE unset on the client. `wftctl login
+--print-code` prints the approval screen immediately rather than buffering it
+until after polling, which makes headless login usable.
 
-Dex is a lightweight reference/test IdP that supports static clients, a
-password DB, and the RFC 8628 device flow for public clients. It is suitable
-for a lab or an air-gapped evaluation; for production, use your organization's
-IdP (see [Keycloak notes](#6-keycloak-notes)). Use **Dex v2.46.0 or later**:
-static-password `groups` requires v2.45.0+, and v2.46 also fixes the device-flow
-callback path for issuers with a path prefix such as `/dex`. The manifests
-below deploy Dex in `weftplane-system` with an in-cluster issuer and a public
-ingress for the browser.
+## 5. Keycloak worked example
 
-Dex passwords are **bcrypt hashes in the config**, not plaintext. Generate a
-hash without putting the password in shell history:
+Keycloak is the reference IdP for Weftplane: the platform is a generic OIDC
+relying party, so an existing realm needs only a public client, a `groups`
+scope, and the umbrella's issuer/endpoint values. There is no
+Weftplane-specific Keycloak code or plugin. The example below uses realm
+`homelab` and issuer `https://keycloak.example.com/realms/homelab`.
+
+Validated against Keycloak 26.8.2 with Core 1.0.7: Console
+authorization-code + PKCE, CLI device flow with PKCE, just-in-time user
+provisioning, and `groups` sync all work against an unmodified realm.
+
+### 5.1 Client and group scope
+
+Create one **public** client (Client authentication **Off**) named `wftctl`.
+It serves both Console SSO and the CLI, whose client id is fixed:
+
+- **Standard flow:** Enabled.
+- **Device Authorization Grant:** Enabled (Advanced settings →
+  `oauth2.device.authorization.grant.enabled`).
+- **PKCE:** `pkce.code.challenge.method = S256`. Keycloak then requires PKCE
+  on both the authorization-code and device authorization requests; CLI
+  builds from 1.0.7 send it automatically (see §4.6).
+- **Valid redirect URIs:** exactly `<console.url>/auth/callback` — for
+  example `http://console.weftplane.local/auth/callback`. The device flow
+  uses no redirect URI, so no extra entry is needed.
+- **Audience:** leave the default. Keycloak's ID token `aud` contains the
+  client id, so `core.config.idpAudience: wftctl` matches.
+
+Then create a realm **client scope** named `groups` (Clients → Client
+scopes → Create) with an **oidc-group-membership-mapper**:
+
+- Claim name: `groups`
+- Add to ID token: On
+- Add to access token / userinfo: optional
+- Full group path: Off (`full.path: false`), so Core receives plain names
+  such as `platform-admins`, not `/platform-admins`.
+
+Assign the scope as a **default** client scope on `wftctl`. Creating the
+scope named `groups` also makes it appear in discovery's
+`scopes_supported`, which is what makes `wftctl` request it (§1.3).
+
+If the realm's **Email as username** policy is on, the sign-in username is
+the user's email address, not the short username.
+
+### 5.2 Enable SSO in the umbrella
+
+```yaml
+core:
+  config:
+    idpIssuer: https://keycloak.example.com/realms/homelab
+    idpAudience: wftctl
+console:
+  console:
+    url: http://console.weftplane.local
+  idp:
+    authorizeUrl: https://keycloak.example.com/realms/homelab/protocol/openid-connect/auth
+    tokenUrl: https://keycloak.example.com/realms/homelab/protocol/openid-connect/token
+    clientId: wftctl
+  networkPolicy:
+    idpNamespace: ""   # empty = any destination (public IdP)
+    idpPort: 443
+```
+
+For an in-cluster Keycloak, set `idpNamespace: keycloak` and `idpPort:
+8080` instead.
+
+```sh
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
+  -n weftplane-system --reuse-values -f sso-values.yaml
+```
+
+The issuer is Keycloak's realm URL exactly. With `hostname.strict` set,
+Keycloak advertises the configured hostname; when HTTP is enabled and no
+port is pinned, the advertised issuer carries the port actually used — for
+example `http://keycloak.homelab.lan:8080/realms/homelab`. An ingress that
+forwards the standard port (80/443) yields an issuer with no port, for
+example `http://keycloak.homelab.lan/realms/homelab`; match that string
+instead. Use the advertised string everywhere: Core's issuer, the Console
+endpoints, and the CLI.
+
+Four reachability paths matter (§4.2):
+
+- Core must reach the issuer URL for discovery and JWKS.
+- The browser must reach `console.idp.authorizeUrl`.
+- The Console BFF must reach `console.idp.tokenUrl`.
+- The CLI must reach the issuer URL.
+
+For an in-cluster Keycloak addressed by an external hostname, make that
+hostname resolve inside the cluster (split-horizon DNS or an equivalent
+host alias) for Core and the BFF. Also allow the traffic. If Core and the
+BFF connect to the Keycloak service directly, set
+`console.networkPolicy.idpNamespace`/`idpPort` and allow the
+`weftplane-system` namespace on the Keycloak service port. If they reach
+Keycloak through an ingress controller (common when the browser uses the
+same hostname on port 80/443), allow the controller's namespace — for
+example `kube-system` — on the Keycloak service port, and set
+`console.networkPolicy.idpNamespace` to the controller's namespace and
+`idpPort` to its backend port; the policy matches the port after service
+DNAT, not the ingress port. Without these, Console token exchange fails
+with `502 idp-exchange-failed` and Core's JWKS fetch times out.
+
+### 5.3 First sign-in and admin grant
+
+Open `http://console.weftplane.local`, choose **Sign in with SSO**, and log
+in with a Keycloak user. The first sign-in JIT-provisions the Core user; it
+starts with no platform privileges. If the user is in a Keycloak group and
+the `groups` scope is assigned, Core creates the matching `source: oidc`
+group at the same time.
+
+Bind `platform-admins` once to grant team-wide access (§3.5):
+
+```sh
+GROUP_ID=$(curl -s "$CORE_URL/v1/groups?limit=100" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  | python3 -c 'import json,sys;print(next(g["id"] for g in json.load(sys.stdin)["items"] if g.get("name")=="platform-admins"))')
+
+curl -s -X POST "$CORE_URL/v1/workspaces/default/role_bindings" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"scope\":\"workspace\",\"role\":{\"name\":\"deployer\"},\"subject\":{\"type\":\"group\",\"id\":\"$GROUP_ID\"}}"
+```
+
+To make the first Keycloak user a platform admin, redeem the bootstrap token
+for an admin access token (§3.1), find the user's UUID (§3.3), then bind
+platform `admin`:
+
+```sh
+curl -s -X POST "$CORE_URL/v1/platform/role_bindings" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"scope":"platform","role":{"name":"admin"},"subject":{"type":"user","id":"<keycloak-user-uuid>"}}'
+```
+
+### 5.4 CLI device login
+
+```sh
+wftctl context set weftplane server=http://core.weftplane.local \
+  workspace=default issuer=https://keycloak.example.com/realms/homelab
+wftctl login --print-code   # headless/SSH; omit --print-code to open a browser
+wftctl whoami
+```
+
+The CLI presents client id `wftctl`; the client is public, so no secret is
+involved. On Keycloak the default flow uses the Device Authorization Grant:
+open the verification URI it prints, sign in, and approve the request. The
+CLI sends PKCE S256 on the device authorization request when discovery
+advertises it (Keycloak does), which is required when the client enforces
+PKCE.
+
+`--print-code` prints the approval screen immediately and does not open a
+browser, so the user code is visible while the CLI polls. If the browser
+cannot resolve the issuer hostname, the device verification URI will not
+open; use split-horizon DNS (or a hosts entry) so the issuer hostname
+resolves on the workstation as well.
+
+## 6. Dex lab alternative
+
+Dex is a lightweight reference IdP for air-gapped labs; it is not required
+and is not the target integration. Use **Dex v2.46.0 or later**
+(static-password `groups` needs v2.45.0+). Dex redirects the browser to
+`<issuer>/device/callback` during the device flow, so its issuer must be
+**one URL that resolves for Core, the CLI, and the browser** — split-horizon
+DNS, not separate in-cluster and public issuer strings.
+
+Dex passwords are bcrypt hashes in the config, not plaintext:
 
 ```sh
 read -r -s DEX_PASSWORD          # no echo
@@ -486,13 +660,17 @@ htpasswd -bnBC 10 "" "$DEX_PASSWORD" | tr -d ':\n'
 unset DEX_PASSWORD
 ```
 
-Paste the resulting `$2y$…` string into `staticPasswords[].hash` below.
-`htpasswd -b` requires the password on argv (there is no stdin-only batch mode
-for the bcrypt format Dex expects), so the plaintext is briefly visible in the
-local process list. Run this on a trusted workstation, not a shared host, and
-`unset` the variable immediately (as above).
+Paste the resulting `$2y$…` string into `staticPasswords[].hash`.
+`htpasswd -b` takes the password on argv, so run this on a trusted
+workstation and unset the variable immediately.
 
-### 5.1 Dex manifests
+### 6.1 Dex manifests
+
+The client must register **both** redirect URIs: the Console callback and
+Dex's device callback derived from the issuer. For issuer
+`http://dex.weftplane.local/dex` that is
+`http://dex.weftplane.local/dex/device/callback`. Omitting the second URI
+makes the device flow fail with "Unregistered redirect_uri".
 
 ```yaml
 apiVersion: v1
@@ -501,7 +679,7 @@ metadata:
   name: dex
 data:
   config.yaml: |
-    issuer: http://dex.weftplane-system.svc.cluster.local:5556/dex
+    issuer: http://dex.weftplane.local/dex
     storage:
       type: memory
     web:
@@ -520,6 +698,7 @@ data:
         public: true
         redirectURIs:
           - http://console.weftplane.local/auth/callback
+          - http://dex.weftplane.local/dex/device/callback
     staticPasswords:
       - email: admin@weftplane.local
         hash: "<bcrypt-hash>"
@@ -599,29 +778,23 @@ kubectl -n weftplane-system apply -f dex.yaml
 kubectl -n weftplane-system rollout status deploy/dex
 ```
 
-### 5.2 Enable SSO in the umbrella
-
-Save this as `sso-values.yaml`. The issuer is the in-cluster URL Core verifies;
-the browser-facing authorize URL is the ingress URL; the BFF exchanges tokens
-at the in-cluster token URL. Because Dex sets `aud` to the client id, the
-audience and client id are both `wftctl` — one public client serves Console SSO
-and CLI device login.
+### 6.2 Enable SSO in the umbrella
 
 ```yaml
 core:
   config:
-    idpIssuer: http://dex.weftplane-system.svc.cluster.local:5556/dex
+    idpIssuer: http://dex.weftplane.local/dex
     idpAudience: wftctl
 console:
   console:
     url: http://console.weftplane.local
   idp:
     authorizeUrl: http://dex.weftplane.local/dex/auth
-    tokenUrl: http://dex.weftplane-system.svc.cluster.local:5556/dex/token
+    tokenUrl: http://dex.weftplane.local/dex/token
     clientId: wftctl
   networkPolicy:
-    idpNamespace: weftplane-system
-    idpPort: 5556
+    idpNamespace: ""   # the BFF reaches the ingress, not a Dex pod
+    idpPort: 80
 ```
 
 ```sh
@@ -629,116 +802,25 @@ helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
-Add `dex.weftplane.local` to your `/etc/hosts` (point it at the ingress
-address) so the browser can reach the authorize URL.
+For Core and the CLI, `dex.weftplane.local` must resolve in-cluster (split
+DNS) and on the workstation (hosts entry or DNS). The umbrella charts do not
+ship a `hostAliases` value; use the cluster's DNS configuration.
 
-### 5.3 First sign-in and admin grant
+### 6.3 First sign-in and CLI
 
-Open `http://console.weftplane.local`, choose **Sign in with SSO**, and log in
-with the Dex static user. The login form field is the **email**
-(`admin@weftplane.local`) — Dex's password DB is keyed by email, not username.
-The first sign-in provisions the Core user; that user starts with no platform
-privileges.
-
-Dex v2.45.0+ honors `staticPasswords[].groups` and includes them in the ID
-token when the client requests the `groups` scope. The Console requests
-`openid profile email groups`, and `wftctl` 1.0.6 requests it when advertised,
-so the example above creates the Core groups `platform-admins` and `team-a` on
-first login. Bind `platform-admins` once to grant team-wide access (§3.5):
-
-```sh
-GROUP_ID=$(curl -s "$CORE_URL/v1/groups?limit=100" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  | python3 -c 'import json,sys;print(next(g["id"] for g in json.load(sys.stdin)["items"] if g.get("name")=="platform-admins"))')
-
-curl -s -X POST "$CORE_URL/v1/workspaces/default/role_bindings" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"scope\":\"workspace\",\"role\":{\"name\":\"deployer\"},\"subject\":{\"type\":\"group\",\"id\":\"$GROUP_ID\"}}"
-```
-
-To make the Dex admin a platform admin, redeem the bootstrap token for an
-admin access token (§3.1), find the user's UUID (§3.3), then bind platform
-`admin`:
-
-```sh
-curl -s -X POST "$CORE_URL/v1/platform/role_bindings" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"scope":"platform","role":{"name":"admin"},"subject":{"type":"user","id":"<dex-user-uuid>"}}'
-```
-
-### 5.4 CLI device login
-
-The CLI must reach the issuer URL for the device flow. With the in-cluster
-issuer above, run `wftctl` where
-`dex.weftplane-system.svc.cluster.local` resolves (inside the cluster), or
-switch Dex to a single issuer URL that resolves both in-cluster and from your
-workstation (split-horizon DNS) and use that URL in all three places — Core's
-issuer, the browser authorize URL, and the CLI.
+The Dex password DB is keyed by email: the login form field is
+`admin@weftplane.local`. Dex v2.45.0+ emits `staticPasswords[].groups` when
+the client requests the `groups` scope; the Console requests
+`openid profile email groups`, and `wftctl` 1.0.6+ requests it when discovery
+advertises it. The Core bindings example in §5.3 applies unchanged.
 
 ```sh
 wftctl context set weftplane server=http://core.weftplane.local \
-  workspace=default issuer=http://dex.weftplane-system.svc.cluster.local:5556/dex
+  workspace=default issuer=http://dex.weftplane.local/dex
 wftctl login
 wftctl whoami
 ```
 
-`wftctl` presents client id `wftctl`; the Dex client above is public, so no
-client secret is involved, and the device flow uses no redirect URI. When
-prompted, open the device verification URI, which is `<issuer>/device` (here
-`http://dex.weftplane-system.svc.cluster.local:5556/dex/device`), and enter the
-code. That URI is **browser-facing**: with the in-cluster issuer above, an
-outside browser cannot resolve `dex.weftplane-system.svc.cluster.local`, so
-either reach it through the public ingress (`http://dex.weftplane.local/dex/device`)
-or port-forward Dex, or use the split-horizon/public-issuer option below. Dex
-2.33 and later support the RFC 8628 device flow; if an older build does not
-advertise `device_authorization_endpoint`, upgrade Dex. The `--browser` PKCE
-flow needs a registered loopback redirect URI, which Dex's exact-match redirect
-list makes awkward — prefer the device flow.
-
-If the CLI runs outside the cluster and the issuer is in-cluster, either run
-`wftctl` in-cluster or switch Dex to a single **publicly resolvable** issuer
-URL (split-horizon DNS or a hosts entry) that Core can also resolve, and use
-that exact string for `core.config.idpIssuer`, the browser authorize URL, and
-the CLI. Core requires an exact `iss` match, so the issuer string must be
-identical everywhere.
-
-## 6. Keycloak notes
-
-- **Client.** Create a public client (Client authentication off) with
-  Standard flow enabled and PKCE (`S256`) enforced. Set the valid redirect URI
-  to exactly `<console.url>/auth/callback` (for example
-  `https://console.example.com/auth/callback`). Set `console.idp.clientId` to
-  the client id, `console.idp.tokenUrl` to
-  `https://<keycloak>/realms/<realm>/protocol/openid-connect/token`, and
-  `console.idp.authorizeUrl` to
-  `https://<keycloak>/realms/<realm>/protocol/openid-connect/auth`. All three
-  IdP values plus a non-empty `console.console.url` are required; otherwise the
-  Console reports `idpEnabled:false` and SSO is silently off.
-- **Issuer.** `core.config.idpIssuer` is
-  `https://<keycloak>/realms/<realm>` (Keycloak's issuer includes the realm
-  path). Pin Keycloak's `--hostname` to the public issuer URL exactly, so the
-  advertised `iss` never depends on the request host. Core must be able to
-  reach the issuer for discovery and JWKS; with an in-cluster Keycloak, use the
-  in-cluster URL as the issuer and a public URL for
-  `console.idp.authorizeUrl`, or split-horizon DNS.
-- **Audience.** Keycloak's ID token `aud` is the client id by default. Either
-  set `core.config.idpAudience` to the client id, or add an **Audience**
-  mapper on the `wftctl` client with `id.token.claim` true and your configured
-  audience as an extra audience (then set `core.config.idpAudience` to that
-  value).
-- **Groups.** Create a client scope named `groups` (dedicated, or added as a
-  default scope on the client) with an **oidc-group-membership-mapper**:
-  claim name `groups`, `id.token.claim` true, and "Full group path" off
-  (`full.path: false`). Because the scope is named `groups`, `wftctl` 1.0.6's
-  conditional request resolves and the CLI's ID token carries the plain group
-  names. Core syncs them with `source: oidc`.
-- **CLI.** Enable the Device Authorization Grant on a public client with id
-  `wftctl`, or share the Console's client id as described in
-  [Audience semantics](#44-audience-semantics). `wftctl login --issuer
-  https://<keycloak>/realms/<realm>` must be able to reach Keycloak.
-- **Split DNS.** If Keycloak runs in-cluster under a public hostname, make
-  that hostname resolve to the in-cluster Service for Core and to the ingress
-  for browsers and the CLI.
 
 ## 7. Verification and troubleshooting
 
@@ -767,10 +849,13 @@ wftctl whoami
 |---|---|
 | `503 oidc-unconfigured` from Core | `core.config.idpIssuer` is empty. Set it to the exact issuer URL. |
 | `401 invalid-id-token` | `iss` does not match `core.config.idpIssuer` exactly, `aud` does not contain `core.config.idpAudience`, the token is expired, or the signature/JWKS fetch failed. Check the issuer string byte-for-byte and the audience mapping. |
-| Console returns `502 idp-exchange-failed` | The BFF could not reach `console.idp.tokenUrl`. Use an in-cluster URL and set `console.networkPolicy.idpNamespace`/`idpPort` for an in-cluster IdP. |
+| Console returns `502 idp-exchange-failed` | The BFF could not reach `console.idp.tokenUrl`. Use an in-cluster URL and set `console.networkPolicy.idpNamespace`/`idpPort` for an in-cluster IdP. With an in-cluster Keycloak addressed by an external hostname, also make the hostname resolve inside the cluster and allow the namespace that actually connects to Keycloak — `weftplane-system` for direct service access, or the ingress controller's namespace (for example `kube-system`) when traffic goes through an ingress — on the Keycloak service port; set `idpPort` to the post-DNAT backend port. |
 | IdP says "invalid redirect URI" | The registered redirect URI is not exactly `<console.url>/auth/callback`. Check scheme, host, port, and trailing slash. |
 | Browser reaches the authorize URL but the Console never gets a session | `console.idp.tokenUrl` or `clientId` is wrong, or the client is confidential and requires a secret the BFF does not send. Use a public client with PKCE. |
-| CLI: `issuer … does not advertise device_authorization_endpoint` | The IdP does not support the device flow, or the issuer URL is wrong. Upgrade the IdP (Dex 2.33+) or use an IdP that supports RFC 8628; `--browser` PKCE needs a registered loopback redirect URI. |
+| Keycloak rejects the username at sign-in | The realm has **Email as username** enabled, so the stored username is the email address. Sign in with the email, or create the user with the short username before that policy applies. |
+| Keycloak login works but Core rejects the ID token | The issuer hostname does not resolve in-cluster, or the Keycloak NetworkPolicy blocks the connecting namespace (`weftplane-system`, or the ingress controller's namespace when traffic is proxied). The issuer must match byte-for-byte and be reachable from Core for discovery and JWKS. |
+| CLI: `issuer … does not advertise device_authorization_endpoint` | The IdP does not support the device flow, or the issuer URL is wrong. Enable it on the client (Keycloak: Device Authorization Grant; Dex 2.33+) or use an IdP that supports RFC 8628; `--browser` PKCE needs a registered loopback redirect URI. |
+| CLI: `Missing parameter: code_challenge_method` | The Keycloak client enforces PKCE (`pkce.code.challenge.method = S256`) and the CLI is 1.0.6 or earlier, which does not send PKCE. Upgrade `wftctl` to 1.0.7+, or leave PKCE unset on the client. |
 | CLI: `no issuer configured for context` | Set `issuer=<url>` in `wftctl context set`, or pass `--issuer`. |
 | CLI cannot reach the issuer | The issuer is an in-cluster name. Run the CLI in-cluster, or expose the IdP under a URL that resolves everywhere and use that as the issuer. |
 | CLI session has no groups | The IdP does not advertise the `groups` scope, so `wftctl` does not request it. Expose a `groups` scope with a group mapper (Dex v2.45.0+ static groups or a group-capable connector; Keycloak scope named `groups`). |

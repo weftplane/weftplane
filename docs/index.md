@@ -42,7 +42,7 @@ Short clips from a live deployment — a real install, a real agent cluster, the
 
 - **[Quickstart](quickstart.md)** — the happy path from zero to a working platform, copy-pasteable.
 - **[Installation](installation.md)** — prerequisites, the one-command umbrella install (embedded datastores, hook-generated secrets, Ingress exposure), and per-component overrides with verification at every step.
-- **[Identity, SSO, and access](identity.md)** — OIDC wiring for the Console and CLI, roles and team onboarding over Core REST, a Dex worked example, and Keycloak notes.
+- **[Identity, SSO, and access](identity.md)** — OIDC wiring for the Console and CLI, roles and team onboarding over Core REST, a Keycloak worked example that applies to any OIDC IdP, and a Dex lab alternative.
 - **[Configuration](configuration.md)** — workspaces and roles, agent runtimes, telemetry bindings, and policy.
 - **[Administration](administration.md)** — the deep reference: secrets matrix, TLS/PKI, day-2 operations, token rotation, upgrades, and backups.
 - **[Troubleshooting](troubleshooting.md)** — every known failure mode as symptom → cause → fix.

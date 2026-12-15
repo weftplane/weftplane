@@ -89,9 +89,10 @@ core:
     # OIDC relying party. idpIssuer is the exact `iss` Core expects and the
     # base URL it uses for discovery (`/.well-known/openid-configuration`) and
     # JWKS, so it must be reachable from Core (an in-cluster URL is fine).
-    # idpAudience must match the ID-token `aud`; for Dex, `aud` is the client
-    # id. The CLI's client id is fixed at `wftctl`, so a shared Console+CLI
-    # client must be named `wftctl` and this must equal console.idp.clientId.
+    # idpAudience must match the ID-token `aud`; Keycloak puts the client id
+    # in `aud` by default, and for Dex `aud` is the client id. The CLI's client
+    # id is fixed at `wftctl`, so a shared Console+CLI client must be named
+    # `wftctl` and this must equal console.idp.clientId.
     idpIssuer: ""
     idpAudience: wftctl
     policyEnforced: ""        # Core probes Gate; leave empty
@@ -255,7 +256,7 @@ console:
     corePort: 8081
     # IdP egress when the PKCE flow is enabled. Empty idpNamespace = any
     # destination (public IdP); set namespace+port for an in-cluster IdP such
-    # as Dex on 5556.
+    # as Keycloak on 8080 or Dex on 5556.
     idpNamespace: ""
     idpPort: 443
 

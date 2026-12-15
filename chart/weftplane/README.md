@@ -56,12 +56,12 @@ set `console.networkPolicy.coreNamespace`, `fleet.networkPolicy.coreNamespace`,
 | `console.idp.tokenUrl` | empty | BFF-facing token endpoint (server-side exchange; an in-cluster URL is fine) |
 | `console.idp.clientId` | `wftctl` | Public client id; `wftctl` is the CLI's fixed client id, so one public client serves Console SSO and `wftctl login` |
 | `console.networkPolicy.idpNamespace` | empty | Namespace of an in-cluster IdP for Console egress; empty = any destination (public IdP) |
-| `console.networkPolicy.idpPort` | `443` | IdP port for the egress policy; use `5556` for Dex |
+| `console.networkPolicy.idpPort` | `443` | IdP port for the egress policy; use `8080` for an in-cluster Keycloak or `5556` for Dex |
 
 The IdP redirect URI must be exactly `<console.console.url>/auth/callback`. A
 partial configuration fails the render; see the repository's
 [Identity, SSO, and access](https://github.com/weftplane/weftplane/blob/main/docs/identity.md)
-manual for Dex and Keycloak examples.
+manual for a Keycloak worked example and a Dex lab alternative.
 
 ## Exposure (Ingress)
 
