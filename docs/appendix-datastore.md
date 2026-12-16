@@ -73,7 +73,7 @@ that:
 ### 2.2 Switch to an external database
 
 ```sh
-helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
   -n weftplane-system --create-namespace \
   --set postgresql.enabled=false \
   --set externalDatabase.enabled=true \

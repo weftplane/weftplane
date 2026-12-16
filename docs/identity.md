@@ -58,7 +58,7 @@ group membership is replaced with the claim's set at session creation.
 
 Many IdPs only emit `groups` when the client asks for the `groups` scope
 (Dex does; Keycloak does when the mapper lives on a scope named `groups`).
-The Console requests `openid profile email groups`. `wftctl` 1.0.6 requests
+The Console requests `openid profile email groups`. `wftctl` 1.0.7 requests
 `groups` only when the issuer's discovery document advertises it (device flow
 and `--browser` PKCE), so group bindings apply to CLI sessions on IdPs that
 offer the scope; issuers without it behave as before.
@@ -474,7 +474,7 @@ and use an `https://` `console.url` with a matching `https://` redirect URI.
 `wftctl` always uses the fixed public client id `wftctl`; it is not
 configurable. Register that client (or share one public client id as above)
 with the IdP. The IdP must advertise a `device_authorization_endpoint` for the
-default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.6 requests
+default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.7 requests
 the `groups` scope only when the issuer's discovery advertises it, so IdP group
 bindings apply to CLI sessions where the scope exists. CLIs 1.0.0–1.0.4 request
 `openid offline_access` and do not request `groups`.
@@ -557,7 +557,7 @@ For an in-cluster Keycloak, set `idpNamespace: keycloak` and `idpPort:
 8080` instead.
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
@@ -798,7 +798,7 @@ console:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
@@ -811,7 +811,7 @@ ship a `hostAliases` value; use the cluster's DNS configuration.
 The Dex password DB is keyed by email: the login form field is
 `admin@weftplane.local`. Dex v2.45.0+ emits `staticPasswords[].groups` when
 the client requests the `groups` scope; the Console requests
-`openid profile email groups`, and `wftctl` 1.0.6+ requests it when discovery
+`openid profile email groups`, and `wftctl` 1.0.7 requests it when discovery
 advertises it. The Core bindings example in §5.3 applies unchanged.
 
 ```sh

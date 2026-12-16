@@ -15,7 +15,7 @@ Policy references:
 - **Compatibility** — the supported Kubernetes window is N-2 minor
   versions (currently 1.33–1.35); the component set and protocol pins for
   this release are listed in [Installation §1.1](installation.md#11-component-versions-current-release-set)
-  and in the [v1.2.2 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.2).
+  and in the [v1.2.3 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.3).
 - **Deprecation** — deprecations get at least two minor releases of
   notice; breaking changes require a major version (§D13 of the
   [platform design record](design/design-platform.md)). REST APIs are
@@ -33,15 +33,15 @@ model and tool traffic, and metering the result.
 
 | Component | Chart (`oci://ghcr.io/weftplane/<chart>`) | Version | Role |
 |---|---|---|---|
-| Umbrella | `weftplane` | 1.2.2 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
-| Core | `weftplane-core` | 1.0.7 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
+| Umbrella | `weftplane` | 1.2.3 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
+| Core | `weftplane-core` | 1.0.8 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
 | Registry | `weftplane-registry` | 1.0.2 | Artifact storage (OCI), search, curation, referral validation |
-| Operator | `weftplane-operator` | 1.0.2 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
-| Gate | `weftplane-gate` | 1.0.5 | Policy engine: fail-closed admission, approvals, hash-chained audit |
+| Operator | `weftplane-operator` | 1.0.3 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
+| Gate | `weftplane-gate` | 1.0.6 | Policy engine: fail-closed admission, approvals, hash-chained audit |
 | Fleet | `weftplane-fleet` | 1.0.3 | Multi-cluster placement and staged rollouts with abort |
 | Gateway | `weftplane-gateway` | 1.0.1 | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
 | Lens | `weftplane-lens` | 1.0.1 | Usage/telemetry ingest and query API |
-| Console | `weftplane-console` | 1.0.7 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
+| Console | `weftplane-console` | 1.0.8 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
 | Studio | `weftplane-studio` | 1.0.1 | Agent authoring studio (drafts, evalsets, runs, grading) — optional, **disabled by default**, no deploy/inference critical path |
 | Agent | `weftplane-agent` | 1.0.3 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
 
@@ -321,15 +321,15 @@ install starts with none — add provider keys before runs can infer.
 Charts and images live in the same GHCR org but in different tag
 spaces — this trips everyone eventually:
 
-- **Charts use bare semver:** `--version 1.2.2` for the umbrella, `1.0.7`
+- **Charts use bare semver:** `--version 1.2.3` for the umbrella, `1.0.8`
   for Core, and so on. Chart package names are the full repository names
   (`weftplane-core`, …, `weftplane-console`, `weftplane-studio`); the Lens
   chart is `weftplane-lens`. Components version independently — the current
   per-chart set is in §4.2.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.7`. Never
-  pull an image at bare `1.0.7` — that tag belongs to the chart. One
+- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.8`. Never
+  pull an image at bare `1.0.8` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.7`); `weftplane-console` is the chart
+  (`ghcr.io/weftplane/console:v1.0.8`); `weftplane-console` is the chart
   only. The Studio chart 1.0.1's default image tag is `v1.0.0` — the
   Studio image has no `v1.0.1`.
 
@@ -338,7 +338,7 @@ All images are multi-arch (linux/amd64 + linux/arm64).
 ### 4.2 One-command install
 
 ```sh
-helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.2 \
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
   -n weftplane-system --create-namespace
 ```
 
@@ -346,14 +346,14 @@ This installs, by default:
 
 | Component | Chart version | Enabled |
 |---|---|---|
-| Core | 1.0.7 | yes |
-| Gate | 1.0.5 | yes |
+| Core | 1.0.8 | yes |
+| Gate | 1.0.6 | yes |
 | Gateway | 1.0.1 | yes |
 | Lens | 1.0.1 | yes |
 | Registry | 1.0.2 | yes (backend → embedded `weftplane-oci`) |
-| Console | 1.0.7 | yes |
+| Console | 1.0.8 | yes |
 | Fleet | 1.0.3 | yes |
-| Operator | 1.0.2 | yes |
+| Operator | 1.0.3 | yes |
 | Studio | 1.0.1 | **no** |
 | PostgreSQL (embedded) | `postgres:17.6-alpine` | yes |
 | OCI registry (embedded) | `registry:2.8.3` | yes |

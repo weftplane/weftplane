@@ -1,3 +1,46 @@
+# weftplane (umbrella) — v1.2.3
+
+Released 2026-12-16. Production-readiness release: Core 1.0.8, Gate 1.0.6,
+Console 1.0.8, Operator 1.0.3 (with the new published `bundle-puller`
+image), and `wftctl` 1.0.7. No chart-template changes beyond the dependency
+bump and version.
+
+## Changed
+
+- Core dependency bumped to chart 1.0.8 (`weftplane-core:v1.0.8`).
+  Re-deploying an existing release name with a different artifact digest or
+  repository now replaces the `AgentRelease` object (delete conditioned on
+  the fetched resourceVersion, wait for the operator cleanup finalizer,
+  recreate under the same name) instead of mutating the immutable
+  `spec.artifact` pin in place and failing admission with a 500. Caller
+  labels and non-pin annotations survive the swap; a failed create restores
+  the prior object on a best-effort basis. Non-pin re-deploys still update
+  in place.
+- Gate dependency bumped to chart 1.0.6 (`weftplane-gate:v1.0.6`).
+  Require-approval re-evaluations of the same spec bytes (including the
+  operator's own metadata writes) reuse the resolved approval for the same
+  `(subject, digest, approver set, quorum)` instead of opening a fresh
+  pending window; an approved change stays approved, a denied or expired one
+  stays decided, and void rows no longer shadow a new window. The reuse is
+  recorded with `reason=approved` without a duplicate `approval.requested`
+  event.
+- Console dependency bumped to chart 1.0.8 (`console:v1.0.8`). The approvals
+  inbox normalizes Gate's protojson wire shape (artifact pins from the
+  snapshot annotations/spec, project derived from the `wp-*` namespace) and
+  the BFF dev-proxy admits `POST /v1/approvals/<id>/decision`, forwarding
+  the JSON body and `content-type`/`idempotency-key` headers.
+- Operator dependency bumped to chart 1.0.3 (`weftplane-operator:v1.0.3`).
+  The custom-agent adapter's puller is now a published multi-arch image
+  (`ghcr.io/weftplane/bundle-puller:v1.0.3` and `:latest`), built by a
+  dedicated release job; `adapters.customAgent`
+  remains off by default and still requires digest-pinned `pullerImage` and
+  `runtimeImage` values.
+- Docs pin `wftctl` 1.0.7, which sends PKCE S256 on the device
+  authorization request when the issuer advertises it and prints the
+  `--print-code` approval screen immediately.
+
+---
+
 # weftplane (umbrella) — v1.2.2
 
 Released 2026-12-14. Corrective release on the v1.2.1 OIDC/SSO train:
