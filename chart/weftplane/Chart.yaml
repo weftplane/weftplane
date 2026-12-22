@@ -50,8 +50,8 @@ dependencies:
     repository: oci://ghcr.io/weftplane
     version: 1.0.3
     condition: operator.enabled
-  # Studio is not published to GHCR yet (package grant pending); it is vendored
-  # verbatim under charts/weftplane-studio from the studio repo tag v1.0.1.
+  # Studio chart 1.0.1 is published to GHCR, but the umbrella vendors the chart
+  # from studio repo tag v1.0.1 verbatim under charts/weftplane-studio.
   - name: weftplane-studio
     alias: studio
     repository: ""
