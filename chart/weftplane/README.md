@@ -12,6 +12,10 @@ helm install weftplane oci://ghcr.io/weftplane/weftplane \
   --version 1.2.3 -n weftplane-system --create-namespace
 ```
 
+Do not add `--wait` to a first install: workloads mount DSN Secrets created by
+the post-install `weftplane-db-bootstrap` hook, so Helm would time out before
+that hook runs.
+
 One umbrella release per cluster: the Gate and Operator
 ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a
 second release in another namespace would collide on them.
