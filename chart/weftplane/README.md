@@ -183,7 +183,7 @@ to a Secret holding `ca.crt` and `ca.key`.
 
 ## Vendored dependency
 
-`weftplane-studio` is not yet published to GHCR; its released chart (v1.0.1) is
+`weftplane-studio` is not yet published to GHCR; its chart from tag v1.0.1 is
 vendored verbatim under `charts/weftplane-studio`. CI/release run
 `helm dependency build chart/weftplane` before lint/package, which pulls the
 eight OCI dependencies and uses the vendored studio chart as-is.
