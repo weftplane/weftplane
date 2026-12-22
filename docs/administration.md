@@ -773,7 +773,7 @@ The platform's internal conventions:
 - Policy evaluation for deploys is Gate's evaluation pipeline; the umbrella
   sets `operator.policy.source=gate`, so the Operator renders a release only
   once Gate has stamped `PolicyCompliant=True` on it.
-- Policy packs load from `gate.policyPacks`: gate chart 1.0.5 renders the
+- Policy packs load from `gate.policyPacks`: Gate chart 1.0.6 renders the
   inline JSON as ConfigMap `gate-packs` (key `packs.json`), mounts it at
   `/etc/weftplane-gate/policies`, and sets
   `GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json`; an upgrade

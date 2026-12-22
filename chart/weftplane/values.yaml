@@ -136,7 +136,7 @@ gate:
     secretKey: url
   policyClients: sa/gateway
   # Inline policy packs, passed straight through to the Gate subchart as a
-  # JSON string. Gate chart 1.0.5 renders them as a ConfigMap named
+  # JSON string. Gate chart 1.0.6 renders them as a ConfigMap named
   # gate-packs (key packs.json), mounts it at /etc/weftplane-gate/policies,
   # and sets GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json.
   # Use a values file — --set mangles the JSON. Packs load at startup; a
