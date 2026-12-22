@@ -32,7 +32,7 @@ Four traffic paths cover the platform (full detail in [docs/architecture.md](doc
 | [weftplane-lens](https://github.com/weftplane/weftplane-lens) | Observability & cost — usage-v1/OTLP trace ingest, token/cost metering, query API |
 | [weftplane-console](https://github.com/weftplane/weftplane-console) | Management web UI — catalog, deployment dashboard, policy editor, approvals inbox, cost dashboards |
 
-Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs, grading) — lives at [weftplane-studio](https://github.com/weftplane/weftplane-studio). Its chart (1.0.1) is vendored into the umbrella; the Studio image is `v1.0.0`.
+Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs, grading) — lives at [weftplane-studio](https://github.com/weftplane/weftplane-studio). Its chart (1.0.1) is published to GHCR and vendored into the umbrella; the Studio image is `v1.0.0` (vendored chart default) and `v1.0.1` (published chart default).
 
 ## Installation
 
@@ -56,7 +56,7 @@ Studio — the agent authoring studio (agent definitions, drafts, evalsets, runs
 Charts and images live in the same GHCR org but in **different tag spaces**:
 
 - **Charts use bare semver:** `--version 1.2.3` for the umbrella (`weftplane`); the component chart packages are their full repository names (`weftplane-core`, `weftplane-registry`, …, `weftplane-console`). The umbrella's `Chart.lock` pins the component chart versions it composes.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.8` (plus `:latest`). Never pull an image at a bare semver — that tag belongs to the chart. Two naming exceptions: the Console **image** package is bare `console` (`ghcr.io/weftplane/console:v1.0.8`), and Studio chart 1.0.1 defaults to image tag `v1.0.0`.
+- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.8` (plus `:latest`). Never pull an image at a bare semver — that tag belongs to the chart. Two special cases: the Console **image** package is bare `console` (`ghcr.io/weftplane/console:v1.0.8`), and the Studio chart derives its default image tag from `appVersion` — published chart 1.0.1 defaults to `v1.0.1`, while the umbrella's vendored copy (`appVersion: 1.0.0`) defaults to `v1.0.0`.
 
 All component images are multi-arch (linux/amd64 + linux/arm64).
 
@@ -165,7 +165,7 @@ Known gaps, stated so you can plan around them (full list in [Administration §8
 
 - **One umbrella release per cluster:** the Gate and Operator ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a second release in another namespace would collide on them.
 - **Embedded datastore is non-HA:** the embedded PostgreSQL and OCI registry are single-replica with PVCs and no HA/failover/backup tooling; use a managed Postgres and external OCI backend for a highly available production posture.
-- **Studio is vendored and disabled by default:** its chart package is not yet published to GHCR; enabling it requires the first-run admin and a `studio-sp` credential.
+- **Studio is vendored and disabled by default:** its chart 1.0.1 is published to GHCR, but the umbrella still vendors chart 1.0.1; enabling it requires the first-run admin and a `studio-sp` credential.
 - **No cosign/SBOM verification of release artifacts:** the platform verifies artifacts *inside* the platform (Gate policy, Agent signer keys), but there is no published verification story for the install source (images/charts) itself.
 - **Artifact publishing is not implemented in Core 1.0.x:** `wftctl publish` has no supported orchestration path, so artifact-bearing `AgentRelease`s cannot reach `PolicyCompliant`; use pinless-inline `AgentDefinition`s.
 - **Fleet is single-replica** with no HA story; its state lives in a single ConfigMap.

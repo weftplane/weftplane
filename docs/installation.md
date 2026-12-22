@@ -59,7 +59,10 @@ train.
 The umbrella also installs two datastores and two bootstrap hook images:
 `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and
 `alpine/openssl:3.5.10`. All component images are published multi-arch
-(`linux/amd64` + `linux/arm64`).
+(`linux/amd64` + `linux/arm64`). Studio's chart 1.0.1 is also published to
+GHCR; the umbrella's vendored copy keeps `appVersion: 1.0.0` and uses
+`weftplane-studio:v1.0.0`, while the standalone published chart uses
+`appVersion: 1.0.1` and `weftplane-studio:v1.0.1`.
 
 ### 1.2 Tag semantics — read this first
 
@@ -71,9 +74,11 @@ Charts and images share the GHCR org but use **different tag spaces**:
   umbrella itself, which is `weftplane`.
 - **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.8`.
   Never pull an image at a bare `1.0.8` — that tag belongs to the chart.
-- Two naming exceptions: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.8`); the Studio chart 1.0.1's default
-  image tag is `v1.0.0` (there is no `v1.0.1` Studio image).
+- Two special cases: the Console **image** package is bare `console`
+  (`ghcr.io/weftplane/console:v1.0.8`); the Studio chart derives its default
+  image tag from `appVersion` — the published chart 1.0.1 uses
+  `weftplane-studio:v1.0.1`, while the umbrella's vendored copy
+  (`appVersion: 1.0.0`) uses `weftplane-studio:v1.0.0`.
 
 ## 2. Datastore provisioning
 

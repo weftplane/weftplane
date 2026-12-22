@@ -319,8 +319,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   in **different tag spaces** — bare `1.0.8` is the chart tag, the image
   tag is `v1.0.8`. Two special cases: the Console **image** package is
   bare `console` (`ghcr.io/weftplane/console:v1.0.8`), and the Studio image
-  is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart is 1.0.1; its
-  default image tag stays `v1.0.0`).
+  tag follows the chart's `appVersion` — the umbrella's vendored chart uses
+  `weftplane-studio:v1.0.0`, while the published chart 1.0.1 uses `v1.0.1`.
 - **Fix:** probe the package anonymously, then pin a tag that exists:
 
   ```sh

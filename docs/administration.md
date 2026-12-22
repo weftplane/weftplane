@@ -330,8 +330,9 @@ spaces — this trips everyone eventually:
   pull an image at bare `1.0.8` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
   (`ghcr.io/weftplane/console:v1.0.8`); `weftplane-console` is the chart
-  only. The Studio chart 1.0.1's default image tag is `v1.0.0` — the
-  Studio image has no `v1.0.1`.
+  only. The Studio chart derives its default image tag from `appVersion`:
+  the published chart 1.0.1 uses `v1.0.1`, while the umbrella's vendored copy
+  (`appVersion: 1.0.0`) uses `v1.0.0`.
 
 All images are multi-arch (linux/amd64 + linux/arm64).
 
@@ -626,8 +627,9 @@ Several values depend on the namespace — see §4.3.
 - `networkPolicy.databaseCIDR` is wide by default and
   `networkPolicy.probeCIDR` is a placeholder — pin both per cluster in
   production. `networkPolicy.allowedPeerNamespaces: [weftplane-system]`.
-- The Studio image is `ghcr.io/weftplane/weftplane-studio:v1.0.0` (the chart
-  is 1.0.1).
+- The umbrella's vendored Studio chart 1.0.1 defaults to
+  `ghcr.io/weftplane/weftplane-studio:v1.0.0` (`appVersion: 1.0.0`); the
+  published chart 1.0.1 defaults to `v1.0.1` (`appVersion: 1.0.1`).
 
 **Resource defaults**
 
