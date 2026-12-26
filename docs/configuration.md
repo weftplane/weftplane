@@ -13,7 +13,7 @@ Component values pass through the umbrella chart under their top-level keys —
 change with:
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -220,7 +220,8 @@ wftctl agent install --cluster <cluster-name> --namespace <ns>
 
 `agent install` installs the Agent chart with the hub endpoint, the platform
 CA, the egress CIDRs, and the credential StorageClass (`--name` is an alias
-for `--cluster`; `--chart-version` defaults to 1.0.3). If the bootstrap token
+for `--cluster`; `--chart-version` defaults to 1.0.3 — pass
+`--chart-version 1.0.4` for the current Agent chart release). If the bootstrap token
 was already burned (409), it rotates the token and continues, so
 register→install is safe. From a remote hub cluster it cannot derive the
 management-plane CIDRs: pass `--platform-kubeconfig <path>` (or explicit
@@ -292,8 +293,10 @@ must implement:
    (`operator.sandbox.enabled`), and is rotated together. The operator
    release publishes a matching puller image at
    `ghcr.io/weftplane/bundle-puller:v<operator-version>` (for example
-   `v1.0.3`); resolve its index digest with
-   `docker buildx imagetools inspect ghcr.io/weftplane/bundle-puller:v1.0.3`
+   `v1.0.4`; Operator chart 1.0.4 is chart-only and publishes the
+   operator/agent-runtime/bundle-puller images at `v1.0.4`); resolve its
+   index digest with
+   `docker buildx imagetools inspect ghcr.io/weftplane/bundle-puller:v1.0.4`
    and pin that digest.
 2. **Bootstrap descriptor.** The runtime receives its bootstrap bundle via
    the `KAGENT_BOOTSTRAP_JSON` environment variable — a descriptor carrying
@@ -344,7 +347,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 # The chart mounts key `otlp-bindings` from lens-ingest-token; the hook does
@@ -403,7 +406,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 cat > lens-query-patch.json <<'EOF'
@@ -475,7 +478,7 @@ gate:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -531,7 +534,7 @@ roots before turning on signature modes.
 ### 4.3 Where policy attaches
 
 - **Admission (operator schema webhook)**: the Operator's validating
-  webhook (operator chart 1.0.3; the umbrella sets
+  webhook (operator chart 1.0.4; the umbrella sets
   `operator.webhook.enabled=true`, the chart default is `false`)
   covers **eight** of the nine `agents.weftplane.io` kinds (`sandboxruns` is
   not gated), excludes `weftplane-system` and the operator release namespace,

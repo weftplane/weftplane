@@ -9,7 +9,7 @@ Every component can be disabled or overridden.
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.3 -n weftplane-system --create-namespace
+  --version 1.2.4 -n weftplane-system --create-namespace
 ```
 
 Do not add `--wait` to a first install: workloads mount DSN Secrets created by
@@ -181,13 +181,27 @@ hook's Job and logs are kept.
 To reuse a pre-provisioned CA, set `bootstrap.secretBootstrap.platformCASecret`
 to a Secret holding `ca.crt` and `ca.key`.
 
+## Post-DNAT apiserver egress
+
+Gate chart 1.0.6 and Operator/Fleet charts 1.0.4+ ship
+`networkPolicy.apiserverPodPorts` with default `[6443]` for Calico/Canal
+post-DNAT CNIs (Service `:443` DNATs to node `:6443`). The umbrella sets
+explicit `[6443]` defaults at `gate.networkPolicy.apiserverPodPorts`,
+`operator.networkPolicy.apiserverPodPorts`, and
+`fleet.networkPolicy.apiserverPodPorts`. Set `[]` on CNIs that preserve
+destination port 443. On post-DNAT CNIs, Gate and operator
+`networkPolicy.allowEgressCIDR` must cover node/pod destination IPs, not just
+the Service VIP (Gate's `apiserverPodPorts` adds port 6443 to that existing
+rule; operator's per-port rule targets `allowEgressCIDR`). Fleet's extra port
+rule allows `0.0.0.0/0` TCP.
+
 ## Vendored dependency
 
-`weftplane-studio` chart 1.0.1 is published to GHCR
-(`oci://ghcr.io/weftplane/weftplane-studio`), but the umbrella vendors the
-chart from tag v1.0.1 verbatim under `charts/weftplane-studio`. The vendored
-copy keeps `appVersion: 1.0.0` and defaults to Studio image `v1.0.0`; the
-published chart 1.0.1 uses `appVersion: 1.0.1` and defaults to `v1.0.1`.
+`weftplane-studio` chart 1.0.2 is published to GHCR
+(`oci://ghcr.io/weftplane/weftplane-studio`), and the umbrella vendors the
+chart from tag v1.0.2 verbatim under `charts/weftplane-studio`. Both the
+vendored copy and the published chart 1.0.2 use `appVersion: 1.0.2` and
+default to Studio image `v1.0.2`. Studio 1.0.2 requires Core 1.0.9+.
 CI/release run `helm dependency build chart/weftplane` before lint/package,
 which pulls the eight OCI dependencies and uses the vendored studio chart
 as-is.

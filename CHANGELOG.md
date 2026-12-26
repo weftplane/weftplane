@@ -1,3 +1,62 @@
+# weftplane (umbrella) — v1.2.4
+
+Released 2026-12-27. Feature and hardening train: Core 1.0.9, Fleet 1.0.4,
+Operator 1.0.4 (chart-only), and the vendored Studio chart 1.0.2, plus
+explicit post-DNAT apiserver egress defaults for Gate, Operator, and Fleet.
+
+## Changed
+
+- Core dependency bumped to chart 1.0.9 (`weftplane-core:v1.0.9`).
+  `/v1/whoami` bindings and the binding list/create APIs now include
+  `workspaceId` (the workspace UUID) alongside the workspace display name.
+  The chart ClusterRole now grants CRUD on `mcpartifacts` alongside
+  `agentreleases`/`agentdefinitions`, authorizing Gateway MCPArtifact writes.
+- Fleet dependency bumped to chart 1.0.4 (`weftplane-fleet:v1.0.4`; Agent
+  chart `weftplane-agent:v1.0.4`, image `v1.0.4`). Agent hub-CIDR
+  auto-detection now recognizes Core pods under the umbrella alias label
+  `app.kubernetes.io/name: core` in addition to `weftplane-core`. The Fleet
+  chart adds `networkPolicy.apiserverPodPorts` with default `[6443]` (egress
+  to `0.0.0.0/0` TCP per listed port alongside the pinned 443/9443 rules)
+  for post-DNAT CNIs; `[]` opts out. Both Fleet and Agent charts are bumped
+  to 1.0.4.
+- Operator dependency bumped to chart 1.0.4 (`weftplane-operator:v1.0.4`,
+  chart-only — no image code change). `networkPolicy.apiserverPodPorts`
+  defaults to `[6443]` and adds TCP egress to `allowEgressCIDR` for each
+  listed apiserver pod port for post-DNAT CNIs; `[]`/`{}` opts out;
+  render-time port validation enforces 1..65535. On post-DNAT CNIs,
+  `allowEgressCIDR` must cover node/pod destination IPs. The release
+  publishes operator/agent-runtime/bundle-puller images at v1.0.4; existing
+  explicit digest pins remain valid.
+- Studio vendored chart bumped to 1.0.2 from tag v1.0.2 verbatim (matching
+  the published chart 1.0.2), both with `appVersion: 1.0.2` and default
+  image `weftplane-studio:v1.0.2` (no more vendored `appVersion: 1.0.0`).
+  Studio 1.0.2's user-visible fixes: the SPA calls `/v1/whoami` and the
+  workspace picker/API routes use the workspace UUID from Core `workspaceId`
+  with display-name labels; authz matches `workspaceId` UUID with a legacy
+  display-name fallback, while composition routes require canonical
+  lowercase UUID paths (400 invalid-input on malformed/non-lowercase values);
+  the SPA catalog normalizes the Registry C2/C3 response (`results[]`,
+  `type: "agent"` -> `subAgent`, `latest.policyState`, `cosignStatus`, legacy
+  `{items}`) and fails closed on unknown policy states to `pending`;
+  first-page keyset pagination fixes NULL predicate `22P02` 500s; migrations
+  are serialized under a Postgres session advisory lock with safe
+  unlock/discard; Go 1.27.5 / OSV fix. Studio 1.0.2 requires Core v1.0.9+.
+  Studio's first GitHub release v1.0.2 was published.
+- Umbrella values/docs: explicit `apiserverPodPorts: [6443]` defaults and
+  comments for Gate, Operator, and Fleet; docs updated for native post-DNAT
+  egress, Studio chart 1.0.2/v1.0.2 and the Core 1.0.9+ prerequisite,
+  install/upgrade commands at 1.2.4, and the component matrix.
+
+## Notes
+
+- Target component set: core 1.0.9, gate 1.0.6, gateway 1.0.1, lens 1.0.1,
+  registry 1.0.2, console 1.0.8, fleet 1.0.4, operator 1.0.4, studio 1.0.2
+  (vendored), agent 1.0.4, `wftctl` 1.0.7 (CLI unchanged).
+- Studio 1.0.2 requires Core 1.0.9+ (for `workspaceId` in `/v1/whoami`
+  bindings).
+
+---
+
 # weftplane (umbrella) — v1.2.3
 
 Released 2026-12-16. Production-readiness release: Core 1.0.8, Gate 1.0.6,

@@ -557,7 +557,7 @@ For an in-cluster Keycloak, set `idpNamespace: keycloak` and `idpPort:
 8080` instead.
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
@@ -798,7 +798,7 @@ console:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 

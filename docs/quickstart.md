@@ -25,7 +25,7 @@ day-2 operations, use [Installation](installation.md) and
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.3 -n weftplane-system --create-namespace
+  --version 1.2.4 -n weftplane-system --create-namespace
 ```
 
 Helm runs the secret-bootstrap hook, applies the release, then runs the

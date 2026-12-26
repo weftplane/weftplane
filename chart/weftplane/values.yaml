@@ -154,6 +154,12 @@ gate:
     apiserverIngressCIDR: 0.0.0.0/0   # pin per cluster in production
     allowReleaseNamespace: true
     registryPodPorts: [5000, 8080]
+    # NetworkPolicies match post-DNAT destinations (Calico/Canal Service :443
+    # -> node :6443). Adds port 6443 to Gate's allowEgressCIDR ipBlock rule;
+    # `[]` omits 6443 from that rule (rule remains). On post-DNAT CNIs,
+    # allowEgressCIDR must cover node/pod destination IPs. Gate chart 1.0.6
+    # default is [6443].
+    apiserverPodPorts: [6443]
 
 gateway:
   enabled: true
@@ -271,6 +277,10 @@ fleet:
   networkPolicy:
     enabled: true
     coreNamespace: weftplane-system
+    # Extra apiserver pod ports allowed to 0.0.0.0/0 TCP alongside the pinned
+    # Service port 443; NetworkPolicies match post-DNAT destinations
+    # (Calico/Canal Service :443 -> node :6443). `[]` omits the extra rule.
+    apiserverPodPorts: [6443]
   signingKey:
     secretName: weftplane-fleet-signing-key
     key: cosign.key
@@ -288,11 +298,17 @@ operator:
     enabled: true
     apiserverIngressCIDR: 0.0.0.0/0
     registryPodPort: 5000
+    # [6443] covers post-DNAT CNIs; [] omits the extra rule for CNIs that
+    # preserve port 443. On post-DNAT CNIs allowEgressCIDR must cover the
+    # node/pod destination IPs, not just the Service VIP.
+    apiserverPodPorts: [6443]
   adapters:
     customAgent: {enabled: false}
     kagent: {enabled: false}
 
 studio:
+  # Vendored chart 1.0.2 (disabled by default). Studio 1.0.2 requires Core
+  # 1.0.9+ for `workspaceId` in /v1/whoami bindings.
   enabled: false              # credential provisioning needs the first-run admin (see docs)
   fullnameOverride: weftplane-studio
   tls:

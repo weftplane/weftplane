@@ -2,8 +2,8 @@ apiVersion: v2
 name: weftplane
 description: Umbrella chart for the Weftplane platform — installs the full stack with sane defaults.
 type: application
-version: 1.2.3
-appVersion: 1.2.3
+version: 1.2.4
+appVersion: 1.2.4
 
 dependencies:
   # Each dependency is aliased to its short component key so that the values
@@ -13,7 +13,7 @@ dependencies:
   - name: weftplane-core
     alias: core
     repository: oci://ghcr.io/weftplane
-    version: 1.0.8
+    version: 1.0.9
     condition: core.enabled
   - name: weftplane-gate
     alias: gate
@@ -43,17 +43,17 @@ dependencies:
   - name: weftplane-fleet
     alias: fleet
     repository: oci://ghcr.io/weftplane
-    version: 1.0.3
+    version: 1.0.4
     condition: fleet.enabled
   - name: weftplane-operator
     alias: operator
     repository: oci://ghcr.io/weftplane
-    version: 1.0.3
+    version: 1.0.4
     condition: operator.enabled
-  # Studio chart 1.0.1 is published to GHCR, but the umbrella vendors the chart
-  # from studio repo tag v1.0.1 verbatim under charts/weftplane-studio.
+  # Studio chart 1.0.2 is published to GHCR, and the umbrella vendors the chart
+  # from studio repo tag v1.0.2 verbatim under charts/weftplane-studio.
   - name: weftplane-studio
     alias: studio
     repository: ""
-    version: 1.0.1
+    version: 1.0.2
     condition: studio.enabled

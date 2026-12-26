@@ -39,46 +39,47 @@ reference are [Administration](administration.md).
 
 ### 1.1 Component versions (current release set)
 
-The umbrella chart **1.2.3** targets the following released components.
+The umbrella chart **1.2.4** targets the following released components.
 Components version independently; the table is the set for this release
 train.
 
 | Component | Chart | Image | Default exposure |
 |---|---|---|---|
-| `core` | `weftplane-core` 1.0.8 | `weftplane-core:v1.0.8` | `core.<domain>` → 8081 |
+| `core` | `weftplane-core` 1.0.9 | `weftplane-core:v1.0.9` | `core.<domain>` → 8081 |
 | `gate` | `weftplane-gate` 1.0.6 | `weftplane-gate:v1.0.6` | internal only (9443) |
 | `gateway` | `weftplane-gateway` 1.0.1 | `weftplane-gateway:v1.0.1` | `gateway.<domain>` → 8443 |
 | `lens` | `weftplane-lens` 1.0.1 | `weftplane-lens:v1.0.1` | internal only |
 | `registry` | `weftplane-registry` 1.0.2 | `weftplane-registry:v1.0.2` | internal by default; `registry.<domain>` → 8080 when its Ingress is enabled |
 | `console` | `weftplane-console` 1.0.8 | `console:v1.0.8` | `console.<domain>` → 80 |
-| `fleet` | `weftplane-fleet` 1.0.3 | `weftplane-fleet:v1.0.3` | internal only (9443) |
-| `operator` | `weftplane-operator` 1.0.3 | `weftplane-operator:v1.0.3` | internal only (webhook 9443) |
-| `studio` | `weftplane-studio` 1.0.1 | `weftplane-studio:v1.0.0` | `studio.<domain>` → 9447, **disabled by default** |
-| `agent` | `weftplane-agent` 1.0.3 | `weftplane-agent:v1.0.3` | per workload cluster, not part of the umbrella |
+| `fleet` | `weftplane-fleet` 1.0.4 | `weftplane-fleet:v1.0.4` | internal only (9443) |
+| `operator` | `weftplane-operator` 1.0.4 | `weftplane-operator:v1.0.4` | internal only (webhook 9443) |
+| `studio` | `weftplane-studio` 1.0.2 | `weftplane-studio:v1.0.2` | `studio.<domain>` → 9447, **disabled by default** |
+| `agent` | `weftplane-agent` 1.0.4 | `weftplane-agent:v1.0.4` | per workload cluster, not part of the umbrella |
 
 The umbrella also installs two datastores and two bootstrap hook images:
 `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and
 `alpine/openssl:3.5.10`. All component images are published multi-arch
-(`linux/amd64` + `linux/arm64`). Studio's chart 1.0.1 is also published to
-GHCR; the umbrella's vendored copy keeps `appVersion: 1.0.0` and uses
-`weftplane-studio:v1.0.0`, while the standalone published chart uses
-`appVersion: 1.0.1` and `weftplane-studio:v1.0.1`.
+(`linux/amd64` + `linux/arm64`). Studio's chart 1.0.2 is also published to
+GHCR (with its first GitHub release v1.0.2); the umbrella vendors chart 1.0.2
+verbatim from tag v1.0.2. Both the vendored copy and the published chart use
+`appVersion: 1.0.2` and default to `weftplane-studio:v1.0.2`. Studio 1.0.2
+requires Core v1.0.9+.
 
 ### 1.2 Tag semantics — read this first
 
 Charts and images share the GHCR org but use **different tag spaces**:
 
-- **Charts use bare semver:** `--version 1.2.3` for the umbrella,
-  `--version 1.0.8` for core, and so on. Chart package names are the full
+- **Charts use bare semver:** `--version 1.2.4` for the umbrella,
+  `--version 1.0.9` for core, and so on. Chart package names are the full
   repository names (`weftplane-core`, `weftplane-registry`, …), except the
   umbrella itself, which is `weftplane`.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.8`.
-  Never pull an image at a bare `1.0.8` — that tag belongs to the chart.
+- **Images use a `v`-tag:** `ghcr.io/weftplane/weftplane-core:v1.0.9`.
+  Never pull an image at a bare `1.0.9` — that tag belongs to the chart.
 - Two special cases: the Console **image** package is bare `console`
   (`ghcr.io/weftplane/console:v1.0.8`); the Studio chart derives its default
-  image tag from `appVersion` — the published chart 1.0.1 uses
-  `weftplane-studio:v1.0.1`, while the umbrella's vendored copy
-  (`appVersion: 1.0.0`) uses `weftplane-studio:v1.0.0`.
+  image tag from `appVersion` — the published chart 1.0.2 and the umbrella's
+  vendored copy (`appVersion: 1.0.2`) both use
+  `weftplane-studio:v1.0.2`.
 
 ## 2. Datastore provisioning
 
@@ -158,7 +159,7 @@ and point the bootstrap hook at the external admin:
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.3 -n weftplane-system --create-namespace \
+  --version 1.2.4 -n weftplane-system --create-namespace \
   --set postgresql.enabled=false \
   --set externalDatabase.enabled=true \
   --set externalDatabase.host=my-db.example.com \
@@ -192,7 +193,7 @@ and [§4.2 OCI backend](appendix-datastore.md#42-oci-distribution-backend-bcrypt
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.3 -n weftplane-system --create-namespace
+  --version 1.2.4 -n weftplane-system --create-namespace
 ```
 
 The release name is `weftplane` and the documented namespace is
@@ -319,7 +320,7 @@ To reuse a pre-provisioned CA, create a Secret holding `ca.crt` and
 kubectl -n weftplane-system create secret generic weftplane-platform-ca \
   --from-file=ca.crt=ca.crt --from-file=ca.key=ca.key
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.3 -n weftplane-system --create-namespace \
+  --version 1.2.4 -n weftplane-system --create-namespace \
   --set bootstrap.secretBootstrap.platformCASecret=weftplane-platform-ca
 ```
 
@@ -444,7 +445,8 @@ To point at an external OCI registry, disable the embedded one
 | `conditionWriter.enabled` | `true` | Stamps `PolicyCompliant` on CR status |
 | `conditionWriter.namespaces` | `[]` | Add each namespace you onboard agents in; for a dynamic namespace set, `conditionWriter.clusterScoped=true` binds one ClusterRoleBinding instead |
 | `networkPolicy.apiserverIngressCIDR` | `0.0.0.0/0` | **Pin it** to your control-plane/apiserver CIDR in production |
-| `networkPolicy.allowEgressCIDR` | `0.0.0.0/0` | Any destination on 443/9443/5432; **pin it** to your registry/DB CIDRs in production |
+| `networkPolicy.allowEgressCIDR` | `0.0.0.0/0` | Any destination on 443/6443/9443/5432 (`apiserverPodPorts` adds 6443 to this rule); **pin it** to your registry/DB CIDRs in production and, on post-DNAT CNIs, include node/pod destination IPs for apiserver access |
+| `networkPolicy.apiserverPodPorts` | `[6443]` | Extra apiserver pod ports added to Gate's `networkPolicy.allowEgressCIDR` TCP egress rule for post-DNAT CNIs (Calico/Canal Service `:443` → node `:6443`); destination follows `allowEgressCIDR`, not always `0.0.0.0/0`; Gate chart 1.0.6 native, umbrella explicit default; `[]` omits port 6443 from the existing rule (rule remains); on post-DNAT CNIs `allowEgressCIDR` must cover node/pod destination IPs |
 
 Gate >= 1.0.3 ships the `weftplane-gate-policy.weftplane.io`
 ValidatingWebhookConfiguration as a regular chart resource when
@@ -477,7 +479,8 @@ server-side dry runs.
 | `adapters.kagent.enabled` | `false` | External kagent substrate prerequisite |
 | `crdUpgrade.enabled` | `true` | Pre-upgrade CRD schema-diff gate |
 | `networkPolicy.apiserverIngressCIDR` | `0.0.0.0/0` | **Pin it** to your control-plane/apiserver CIDR in production |
-| `networkPolicy.allowEgressCIDR` | `0.0.0.0/0` | Broadly permissive egress; narrow it in production |
+| `networkPolicy.allowEgressCIDR` | `0.0.0.0/0` | Broadly permissive egress; narrow it in production (on post-DNAT CNIs it must cover node/pod destination IPs) |
+| `networkPolicy.apiserverPodPorts` | `[6443]` | Apiserver pod ports added as TCP egress to `networkPolicy.allowEgressCIDR` for post-DNAT CNIs; `[]`/`{}` opts out; ports render-time validated 1..65535. On post-DNAT CNIs `networkPolicy.allowEgressCIDR` must cover node/pod destination IPs, not just the Service VIP |
 
 The nine `agents.weftplane.io` CRDs are installed from the operator
 subchart's `crds/` directory on first install. Helm does not modify or
@@ -513,11 +516,12 @@ no env var, silently no-oping the bypass.
 | `signingKey.secretName` | `weftplane-fleet-signing-key` | Key `cosign.key` |
 | `coreSelector.matchLabels` | `app.kubernetes.io/name: core` | Selects the Core pods — the Core subchart is aliased `core`, so its pods carry the label `core`, not `weftplane-core` |
 | `networkPolicy.coreNamespace` | `weftplane-system` | Namespace Fleet may reach Core in |
+| `networkPolicy.apiserverPodPorts` | `[6443]` | Extra apiserver pod ports allowed to `0.0.0.0/0` TCP alongside the pinned Service port 443 for post-DNAT CNIs; `[]` omits the extra rule |
 
 Fleet's NetworkPolicy admits egress to Core in `networkPolicy.coreNamespace`
-on `:9443`, plus a hardcoded **any-destination `:443`** apiserver rule
-(`ipBlock 0.0.0.0/0`) and DNS in `kube-system`; pin a real apiserver CIDR
-where your CNI/policy allows.
+on `:9443`, the pinned apiserver Service port `:443`, extra apiserver pod
+ports listed in `apiserverPodPorts` (default `[6443]`) to `0.0.0.0/0` TCP for
+post-DNAT CNIs, and DNS in `kube-system`; `[]` omits the extra rule.
 
 Single replica is the supported topology.
 
@@ -599,7 +603,10 @@ The full procedure, including a Keycloak worked example and a Dex lab alternativ
 ### 6.9 Studio
 
 Studio is **disabled by default** because its service-principal credential
-requires the first-run admin to exist. Enable it after
+requires the first-run admin to exist. Studio 1.0.2 requires Core v1.0.9+
+(umbrella 1.2.4 ships it) for `workspaceId` workspace UUID selection and
+authorization; chart 1.0.2 (`appVersion: 1.0.2`, image `v1.0.2`) is vendored
+verbatim from tag v1.0.2 and matches the published chart. Enable it after
 [§8](#8-first-run-admin):
 
 1. Create a Core service account in the target workspace, bind it
@@ -623,7 +630,7 @@ requires the first-run admin to exist. Enable it after
 
    ```sh
    helm upgrade weftplane oci://ghcr.io/weftplane/weftplane \
-     --version 1.2.3 -n weftplane-system --reuse-values \
+     --version 1.2.4 -n weftplane-system --reuse-values \
      --set studio.enabled=true \
      --set studio.networkPolicy.probeCIDR=<node-or-pod-cidr>
    ```
@@ -861,11 +868,13 @@ needs the platform-admin session.
    `wftctl agent install` rotates it and continues (the 409 path), and
    `wftctl cluster rotate-token` restages a replacement later.
 
-2. **Agent values.** Agent chart 1.0.3 derives most values itself:
+2. **Agent values.** Agent chart 1.0.4 derives most values itself:
    `hub.endpoint` defaults to Core's in-cluster service address, and the
    egress CIDRs, credential StorageClass, and `wp-*`
-   `rolebindingNamespaces` are auto-detected. The hub CA is Core's serving
-   CA: `wftctl agent install` copies `ca.crt` from the management cluster's
+   `rolebindingNamespaces` are auto-detected. Hub-CIDR auto-detection
+   recognizes Core pods under the umbrella alias label
+   `app.kubernetes.io/name: core` in addition to `weftplane-core`. The hub CA
+   is Core's serving CA: `wftctl agent install` copies `ca.crt` from the management cluster's
    `weftplane-platform-ca` Secret into a ConfigMap named
    `weftplane-platform-ca` (key `ca.crt`) in the Agent's namespace. Derive
    the values by hand only when auto-detection cannot — for example a
@@ -906,7 +915,8 @@ needs the platform-admin session.
    wftctl agent install --cluster <cluster-name> --namespace <ns>
    ```
 
-   `--name` is an alias for `--cluster`; `--chart-version` defaults to 1.0.3;
+   `--name` is an alias for `--cluster`; `--chart-version` defaults to 1.0.3
+   (pass `--chart-version 1.0.4` for the current Agent chart release);
    `--rolebinding-namespaces` overrides the auto-detected `wp-*` namespaces.
    If the bootstrap token is already burned (409), the command rotates it and
    continues, so register→install is safe. From a remote hub cluster add
@@ -915,7 +925,7 @@ needs the platform-admin session.
 
    ```sh
    helm install agent oci://ghcr.io/weftplane/weftplane-agent \
-     --version 1.0.3 -n <ns> \
+     --version 1.0.4 -n <ns> \
      --set cluster.name=<cluster-name> \
      --set hub.endpoint=<core-host>:9443 \
      --set networkPolicy.apiserverCidr=<apiserver-cidr> \
@@ -971,8 +981,9 @@ cluster — revocation propagates to the control-stream hub within 60 seconds �
 and asks for confirmation (`--yes` skips it). It does not uninstall the Agent
 chart in the workload cluster; uninstall that release separately.
 
-New receiving `wp-*` namespaces are auto-detected by prefix on agent 1.0.3;
-only an explicit `rolebindingNamespaces` override needs a chart upgrade.
+New receiving `wp-*` namespaces are auto-detected by prefix on agent 1.0.3+
+(current 1.0.4); only an explicit `rolebindingNamespaces` override needs a
+chart upgrade.
 
 ## 10. Smoke checks
 
@@ -1056,7 +1067,7 @@ same chart through a mirror:
    tooling. The Studio chart is vendored in the umbrella package; the other
    eight are OCI dependencies.
 2. Mirror the images: the nine component images plus the Agent image
-   (`weftplane-agent:v1.0.3`, for workload clusters), and
+   (`weftplane-agent:v1.0.4`, for workload clusters), and
    `postgres:17.6-alpine`, `registry:2.8.3`, `alpine/k8s:1.31.4`, and
    `alpine/openssl:3.5.10` (the two hook images). Point Helm at the mirror
    and set each subchart's image repository/registry values.
