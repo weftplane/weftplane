@@ -105,7 +105,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   ```sh
   kubectl -n weftplane-system get job weftplane-gate-vwc-cabundle
   kubectl -n weftplane-system logs job/weftplane-gate-vwc-cabundle
-  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.3 \
+  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
     -n weftplane-system --reuse-values
   ```
 
@@ -316,11 +316,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** kubelet: `failed to fetch anonymous token … 401 Unauthorized`.
 - **Cause:** the image tag does not exist publicly. Charts and images live
-  in **different tag spaces** — bare `1.0.8` is the chart tag, the image
-  tag is `v1.0.8`. Two special cases: the Console **image** package is
+  in **different tag spaces** — bare `1.0.9` is the chart tag, the image
+  tag is `v1.0.9`. Two special cases: the Console **image** package is
   bare `console` (`ghcr.io/weftplane/console:v1.0.8`), and the Studio image
-  tag follows the chart's `appVersion` — the umbrella's vendored chart uses
-  `weftplane-studio:v1.0.0`, while the published chart 1.0.1 uses `v1.0.1`.
+  tag follows the chart's `appVersion` — both the umbrella-vendored chart
+  1.0.2 and the published chart 1.0.2 use `appVersion: 1.0.2` and
+  `weftplane-studio:v1.0.2`.
 - **Fix:** probe the package anonymously, then pin a tag that exists:
 
   ```sh
@@ -785,12 +786,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   cert against system roots and reports absent (`curl` rc=60 while
   `curl -k` → 200 is diagnostic evidence only). With `CORE_GATE_URL`
   empty the reachability leg is a TCP dial to the Service endpoint.
-- **Fix:** the umbrella ships Core **1.0.8** and stages
+- **Fix:** the umbrella ships Core **1.0.9** and stages
   `CORE_GATE_CA` in `core-spoke-clients` via the secret-bootstrap hook;
   verify the Secret carries `CORE_GATE_CA` and that Core was rolled after
   any manual change (a Secret change needs a Core pod restart), and check
   the VWC in both modes. On a hand-staged install, upgrade Core to
-  **1.0.8** (chart and image; 1.0.4 fixes the PEM-body trust but not the
+  **1.0.9** (chart and image; 1.0.4 fixes the PEM-body trust but not the
   mounted-path shape). The probe runs at startup and every 5 minutes —
   restart the Core pod or wait after the upgrade.
 
@@ -936,10 +937,16 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   leader-election and watch calls hang: NetworkPolicies match **post-DNAT**
   destinations, so a `443` rule never matches.
 - **Fix:** allow the apiserver **pod port** (6443 on such CNIs):
-  - Gate ships `networkPolicy.apiserverPodPorts: [6443]` natively.
-  - Agent: `--set networkPolicy.apiserverPort=6443`.
-  - Operator/Fleet: add a small additive egress NetworkPolicy allowing
-    egress to the apiserver on 6443.
+  - Gate, Operator, and Fleet charts ship `networkPolicy.apiserverPodPorts:
+    [6443]` natively (Gate 1.0.6; Operator/Fleet 1.0.4+; umbrella 1.2.4
+    defaults all three); set `[]` on CNIs that preserve port 443.
+  - Agent: `--set networkPolicy.apiserverPort=6443` (or let `autoDetect`
+    derive 6443 from node InternalIP CIDRs; explicit CIDRs default to 443).
+  - On post-DNAT CNIs Gate and Operator `networkPolicy.allowEgressCIDR`
+    must cover node/pod destination IPs (Gate's `apiserverPodPorts` adds 6443
+    to that existing rule); Fleet's extra port rule allows `0.0.0.0/0` TCP.
+  - Manual additive egress policies are no longer needed and can be removed
+    after upgrading to umbrella 1.2.4.
 
 ### Agent cannot reach the hub
 
@@ -1080,7 +1087,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the cluster list route does not exist.
 - **Cause:** Core < 1.0.3 had no list route.
-- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.8) — the route
+- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.9) — the route
   returns `[{"id","name","status","lastSeen"}]`. On older cores, verify
   the agent via the `iam.clusters` row (`status=connected`, fresh
   `last_seen_at`) and clean Fleet relay logs.
@@ -1160,6 +1167,18 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Fix:** create `studio-sp` with key `credential` after first-run
   onboarding, then enable Studio (or roll it). See
   [Administration](administration.md) for the exact ordering.
+
+### Studio workspace routes return 400 after upgrading to Studio 1.0.2
+
+- **Symptom:** opening workspace/drafts in Studio returns `400 invalid-input`
+  (`workspaceId must be a UUID`).
+- **Cause:** Studio 1.0.2 requires canonical lowercase UUID workspace paths
+  and takes the UUID from the Core `/v1/whoami` binding `workspaceId`. Core
+  older than v1.0.9 omits `workspaceId`, so the SPA falls back to the
+  workspace display name, which the route guard rejects.
+- **Fix:** upgrade Core to 1.0.9+ (umbrella 1.2.4 ships it) and verify the
+  bindings carry `workspaceId`; the server-side legacy display-name authz
+  fallback remains, but composition routes still require UUID paths.
 
 ### Core exits at boot
 
