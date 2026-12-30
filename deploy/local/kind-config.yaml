@@ -1,4 +1,4 @@
-# Weftplane T0 local development cluster (docs/design-platform.md §11).
+# Weftplane T0 local development cluster (docs/design/design-platform.md §7).
 #
 # The cluster name lives on the CLI — `kind create cluster --name
 # weftplane-dev` (see up.sh) — because kind's config schema has no

@@ -444,7 +444,11 @@ data:
     -- role passwords are aligned with the DSN secrets on every run.
     \set ON_ERROR_STOP on
 
-    -- LOGIN roles for the components plus Studio's NOLOGIN role.
+    -- LOGIN roles for the components plus the NOLOGIN roles component
+    -- migrations expect. Pre-creating Lens's `lens_writer`/`lens_reader`
+    -- role split skips CREATE ROLE in Lens migration 005, so wp_lens needs
+    -- no CREATEROLE and keeps least privilege; migration 005 applies the
+    -- grants itself.
     SELECT format('CREATE ROLE %I %s', v.r, v.mode)
     FROM (VALUES
       ('wp_core', 'LOGIN'),
@@ -453,7 +457,9 @@ data:
       ('wp_lens', 'LOGIN'),
       ('wp_registry', 'LOGIN'),
       ('wp_studio', 'LOGIN'),
-      ('studio', 'NOLOGIN')
+      ('studio', 'NOLOGIN'),
+      ('lens_writer', 'NOLOGIN'),
+      ('lens_reader', 'NOLOGIN')
     ) AS v(r, mode)
     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v.r)
     \gexec

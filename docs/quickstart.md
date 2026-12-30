@@ -12,20 +12,20 @@ day-2 operations, use [Installation](installation.md) and
 
 ## Before you start
 
-- Kubernetes 1.33–1.35 (1.36/1.37 validated).
+- Kubernetes 1.33–1.35 (1.36/1.37 validated, not claimed supported).
 - Helm 3.8+ with OCI support.
 - An ingress controller reachable from the cluster (nginx, ALB, istio, …),
   or plan to port-forward instead.
 - A default StorageClass for the embedded datastores' PVCs.
 - Anonymous access to `ghcr.io/weftplane`.
-- `wftctl` 1.0.7 on your `PATH`, and
+- `wftctl` 1.0.8 on your `PATH`, and
   `kubectl` pointed at the target cluster.
 
 ## 1. Install
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.4 -n weftplane-system --create-namespace
+  --version 1.2.5 -n weftplane-system --create-namespace
 ```
 
 Helm runs the secret-bootstrap hook, applies the release, then runs the
@@ -176,8 +176,9 @@ To prove the control loop end-to-end, load the demo allow pack
 pinless-inline `AgentDefinition`; Gate stamps `PolicyCompliant=True` on its
 status. The exact manifest and expected denial messages are in
 [Installation §10](installation.md#10-smoke-checks). Artifact-bearing
-releases cannot reach `PolicyCompliant` on v1.0.x — publish orchestration
-is not implemented.
+releases require a Registry publish record — publish through Core's publish
+orchestration (or the aligned Studio/`wftctl` flow) before expecting
+`PolicyCompliant`.
 
 ## 7. Clean up
 

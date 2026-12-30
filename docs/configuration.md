@@ -13,7 +13,7 @@ Component values pass through the umbrella chart under their top-level keys —
 change with:
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -54,10 +54,11 @@ curl -s -X POST "$CORE_URL/v1/workspaces/default/projects" \
 Workspaces are the tenancy boundary: role bindings, policy packs, budgets,
 and telemetry bindings all scope to one.
 
-Workspace administration is **not** in `wftctl` — manage it through the
-Core REST API (all routes under `/v1`, authenticated with an API token or
-session) or the Console. The patterns below are the ones every install
-needs.
+Workspace administration is available in `wftctl` 1.0.8 through its `iam`
+command group (workspaces, projects, role bindings, service accounts, and
+API tokens), in the Console 1.0.9 admin surfaces, and through the Core REST
+API (all routes under `/v1`, authenticated with an API token or session).
+The REST patterns below are the canonical ones every install needs.
 
 ### 1.1 Service accounts and tokens
 
@@ -220,8 +221,9 @@ wftctl agent install --cluster <cluster-name> --namespace <ns>
 
 `agent install` installs the Agent chart with the hub endpoint, the platform
 CA, the egress CIDRs, and the credential StorageClass (`--name` is an alias
-for `--cluster`; `--chart-version` defaults to 1.0.3 — pass
-`--chart-version 1.0.4` for the current Agent chart release). If the bootstrap token
+for `--cluster`; `--chart-version` defaults to 1.0.3 in `wftctl` 1.0.8 — a
+known lag behind the current Agent chart 1.0.5 — so pass
+`--chart-version 1.0.5` for the current Agent chart release). If the bootstrap token
 was already burned (409), it rotates the token and continues, so
 register→install is safe. From a remote hub cluster it cannot derive the
 management-plane CIDRs: pass `--platform-kubeconfig <path>` (or explicit
@@ -291,12 +293,10 @@ must implement:
    tag fail-fasts the Operator at startup; the same single runtime pin is
    shared with the kadapter's Harness workload image and the sandbox lane
    (`operator.sandbox.enabled`), and is rotated together. The operator
-   release publishes a matching puller image at
-   `ghcr.io/weftplane/bundle-puller:v<operator-version>` (for example
-   `v1.0.4`; Operator chart 1.0.4 is chart-only and publishes the
-   operator/agent-runtime/bundle-puller images at `v1.0.4`); resolve its
-   index digest with
-   `docker buildx imagetools inspect ghcr.io/weftplane/bundle-puller:v1.0.4`
+   release publishes matching operator/agent-runtime/bundle-puller images at
+   `v1.0.5` (for example `ghcr.io/weftplane/bundle-puller:v1.0.5`); resolve
+   its index digest with
+   `docker buildx imagetools inspect ghcr.io/weftplane/bundle-puller:v1.0.5`
    and pin that digest.
 2. **Bootstrap descriptor.** The runtime receives its bootstrap bundle via
    the `KAGENT_BOOTSTRAP_JSON` environment variable — a descriptor carrying
@@ -347,7 +347,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 # The chart mounts key `otlp-bindings` from lens-ingest-token; the hook does
@@ -390,7 +390,7 @@ of `{"token","class","scopes"}`) and `lens.cursorKey` (≥ 32 chars) are set.
 The token grammar fails closed at Lens load: `class` is `human` (bearer
 callers such as the Console's backend) or `internal` (non-human/service
 callers, token-gated and plaintext in-cluster — mTLS wiring for this class
-is not implemented in Lens 1.0.1), and each scope is `platform`,
+is not implemented in Lens 1.0.2), and each scope is `platform`,
 `workspace:{uuid}`, or `project:{uuid}` — a bare `*` is rejected.
 
 As with OTLP bindings, the umbrella installs Lens with
@@ -406,7 +406,7 @@ lens:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
   -n weftplane-system --reuse-values -f my-values.yaml
 
 cat > lens-query-patch.json <<'EOF'
@@ -455,7 +455,7 @@ described in §4.3.
 ### 4.1 Policy packs
 
 Gate loads policy packs at startup from a JSON array of
-`{"name", "mode", "rules": [...]}`. Gate chart 1.0.6 renders inline
+`{"name", "mode", "rules": [...]}`. Gate chart 1.0.7 renders inline
 `gate.policyPacks` as a ConfigMap named `gate-packs` (key `packs.json`),
 mounts it at `/etc/weftplane-gate/policies`, and sets
 `GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json`; the umbrella
@@ -478,7 +478,7 @@ gate:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -534,7 +534,7 @@ roots before turning on signature modes.
 ### 4.3 Where policy attaches
 
 - **Admission (operator schema webhook)**: the Operator's validating
-  webhook (operator chart 1.0.4; the umbrella sets
+  webhook (operator chart 1.0.5; the umbrella sets
   `operator.webhook.enabled=true`, the chart default is `false`)
   covers **eight** of the nine `agents.weftplane.io` kinds (`sandboxruns` is
   not gated), excludes `weftplane-system` and the operator release namespace,
@@ -623,7 +623,8 @@ roots before turning on signature modes.
 - **Rate limits** are per-replica, chart-exposed under `gateway.rateLimits`
   (defaults: 600 model req/workspace, 120/release, 400k tokens/min, 10
   concurrent/release, 200/workspace, 300 MCP req/workspace, 60/release,
-  120 A2A req/workspace, 30 token exchanges/caller).
+  120 A2A req/workspace, 30 token exchanges/caller). The MCP and A2A defaults
+  apply to the live A2A/MCP routes in Gateway 1.0.2.
 - **Body capture** is off by default (`gateway.bodyCaptureDefault=false`) —
   request/response bodies may contain prompts and tool output; enable
   deliberately, per route.
@@ -631,8 +632,16 @@ roots before turning on signature modes.
   destination on port 443 whenever `gateway.providerEgress` is non-empty. The
   `providerEgress` list (default: the major model-provider API hosts) is
   informational — it documents the intended provider endpoints for air-gap
-  mirroring; it is **not** an enforcement allowlist. Restrict egress with an
-  upstream egress proxy or a cluster-level policy.
+  mirroring; it is **not** an enforcement allowlist. The umbrella sets
+  `gateway.networkPolicy.apiserverPodPorts: [6443]` and pins its destinations
+  with `gateway.networkPolicy.apiserverPodCIDRs: [0.0.0.0/0]` (one `ipBlock`
+  per CIDR, IPv4 or IPv6), rendered only when `leaseKeys.secretName` is set,
+  so post-DNAT CNIs (Calico/Canal Service `:443` → node `:6443`) reach the
+  apiserver. `[0.0.0.0/0]` is an explicit any-destination opt-in — pin it to
+  the cluster's node/pod CIDR(s) in production. The gateway chart fails
+  render if `apiserverPodPorts` is non-empty and `apiserverPodCIDRs` is empty;
+  `apiserverPodPorts: []` opts out on CNIs that preserve 443. Restrict egress
+  with an upstream egress proxy or a cluster-level policy.
 - **Internal URLs must carry schemes.** A schemeless `gate.url`
   (`host:9443`) parses without error but every policy fetch dies
   client-side with zero logs — always write `https://…` (see
@@ -647,4 +656,7 @@ roots before turning on signature modes.
   in-cluster by default (`gateway.agentTls.secretName=""`); the umbrella's
   Ingress terminates TLS for external callers. Set
   `gateway.agentTls.secretName` to a serving secret if you need TLS on 8443
-  directly.
+  directly; nginx/ALB presets then switch the Gateway backend to `HTTPS`, while
+  with istio you must add a DestinationRule (`trafficPolicy.tls.mode: SIMPLE`,
+  with SNI/caCertificates as appropriate) for the Gateway Service — the same
+  requirement as Studio, and the chart does not render one.

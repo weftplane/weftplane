@@ -34,7 +34,7 @@ Anything not fixed here is deferred to the component design records (see §9 for
 2. **NG2 — Model hosting.** No model serving; Weftplane routes to external providers via Weftplane Gateway.
 3. **NG3 — General artifact registry.** The Registry handles the four agent artifact classes (§5.1); it is not a generic Docker Hub/Artifactory replacement (though it *uses* OCI registries as storage).
 4. **NG4 — Replacement for Kubernetes security.** Gate layers policy *on top of* Kubernetes RBAC/admission; it does not replace them.
-5. **NG5 — v1 scope:** Studio evaluation harnesses, AgentWorkflow orchestration engine, and cross-tenant artifact marketplace are specified but scheduled after GA.
+5. **NG5 — v1 scope:** Studio evaluation harnesses, AgentWorkflow orchestration engine, and cross-tenant artifact marketplace are specified beyond the core control plane. Studio 1.0.3 has since shipped from its own repository and is vendored verbatim into the umbrella chart; the AgentWorkflow engine and cross-tenant artifact marketplace remain unimplemented and deferred past GA.
 
 ## 3. Glossary
 
@@ -78,11 +78,11 @@ Context diagram:
         │                 MANAGEMENT CLUSTER                        │
         │  ┌────────────── WEFTPLANE CORE (API + control loop) ───┐ │
         │  │  Registry · Gate · Fleet · Lens · Gateway (control)  │ │
-        │  └───────┬──────────────┬───────────────┬───────────────┘ │
-        │  ┌───────▼─────┐  ┌─────▼──────┐  ┌─────▼──────┐          │
-        │  │ Operator    │  │ Postgres / │  │ ClickHouse │          │
-        │  │ (CRDs→kagent)│ │ OCI reg   │  │ (telemetry)│          │
-        │  └───────┬─────┘  └────────────┘  └────────────┘          │
+        │  └───────┬──────────────┬───────────────────────────────┘ │
+        │  ┌───────▼─────┐  ┌───────▼─────────────────────────────┐ │
+        │  │ Operator    │  │ Postgres + OCI registry             │ │
+        │  │(CRDs→kagent)│  │ (all platform stores)               │ │
+        │  └───────┬─────┘  └─────────────────────────────────────┘ │
         └──────────┼─────────────────────────────────────────────────┘
                    │ desired state (GitOps or control stream)
      ┌─────────────▼───────────────┐        ┌─────────────────────┐
@@ -181,7 +181,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | **Gateway** | `weftplane-gateway` | Model routing (provider keys, budgets, fallback), MCP gateway, A2A endpoint | Model routing API, MCP proxy contract, A2A |
 | **Lens** | `weftplane-lens` | OTel ingestion, trace/tool-call/token/cost store, query API | OTel semantic conventions for agents, Lens query API |
 | **Console** | `weftplane-console` | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
-| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Public repository — released (chart 1.0.2) |
+| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Public repository — released (chart 1.0.3) |
 | **CLI** | `weftplane-cli` | `wftctl` binary; full platform surface; CI-friendly | CLI contract ([design-cli.md](https://github.com/weftplane/weftplane-cli/blob/main/docs/design-cli.md)) |
 | **Umbrella** | `weftplane` | Brand, docs site, umbrella Helm chart, community files, release orchestration | Install experience |
 
@@ -272,7 +272,7 @@ Each decision is summarized here with rationale; the authoritative detail lives 
   2. **Promotion/Curation** — reviewer rules, who may mark `verified`.
   3. **Deploy/Admission** — validating webhook on `AgentRelease`/`AgentDefinition`/`MCPArtifact`: signature verification, image allowlists, budget limits, workspace quotas.
   4. **Runtime** (Gateway enforces) — model/tool allowlists per agent, token budget caps, egress targets for MCP.
-- Expression languages: **CEL** for built-in rule types (fast, K8s-native); **OPA/Rego bundles** as the advanced escape hatch, loaded from OCI. Rule authoring UX is deferred to Console.
+- Expression languages: **CEL** for built-in rule types (fast, K8s-native); **OPA/Rego bundles** as the advanced escape hatch, loaded from OCI. Rule authoring UX lives in Console: the Console Policies view surfaces the recorded policy snapshot today (read-only), and a full authoring/CEL editor is a follow-up release item.
 - **Rego bundle verification**. Rego bundles are cosign-verified against a platform-managed trust root before activation; unsigned or unverifiable bundles are rejected and the rejection is audited.
 - **Decision semantics**. Gate decision semantics: any deny overrides any allow; require-approval holds the action until satisfied or expired; if no policy matches a mutating action, the decision is deny.
 - Approval workflow: `Approval` resource (Gate-owned) with requested changes snapshot, required approvers (users/groups), timeout/auto-expire, and immutable decision record. Deploy-time policies of type `require-approval` pause reconciliation until satisfied — Operator *waits* on the condition, it does not interpret policy itself.

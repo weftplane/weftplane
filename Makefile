@@ -1,4 +1,4 @@
-# Weftplane umbrella repo — local development (T0, docs/design-platform.md §11).
+# Weftplane umbrella repo — local development (T0, docs/design/design-platform.md §7).
 #
 # Tilt optional later: the local flow is scripts-first (kind + helm). A Tiltfile can
 # wrap deploy/local/up.sh if Tilt is adopted.

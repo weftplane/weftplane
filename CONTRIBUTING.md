@@ -25,6 +25,13 @@ All commits MUST carry a `Signed-off-by:` line certifying that you wrote the cha
 git commit -s
 ```
 
+## Support channels
+
+- **Usage questions:** GitHub Discussions (the intended Q&A channel once public promotion opens). Until then, contact the maintainers listed in [MAINTAINERS.md](MAINTAINERS.md).
+- **Bug reports and feature requests:** GitHub Issues (the intended tracker once public promotion opens; until then, contact the maintainers listed in [MAINTAINERS.md](MAINTAINERS.md)). Include component versions (`wftctl version`, `helm list -n weftplane-system`), Kubernetes and CNI details, and reproduction steps.
+- **Security vulnerabilities:** report privately via GitHub private vulnerability reporting — see [SECURITY.md](SECURITY.md). Do not open a public issue.
+- **Commercial support:** none is offered.
+
 ## License
 
 This project is licensed under [Apache-2.0](LICENSE). By contributing, you agree that your contributions are licensed under the Apache License 2.0.

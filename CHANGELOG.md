@@ -1,3 +1,142 @@
+# weftplane (umbrella) — v1.2.5
+
+Released 2026-12-30. Feature and hardening train across the platform: Core
+1.0.10 (`weftplane-core:v1.0.10`) adds inline publish orchestration and
+staging routes, CloudEvents 1.0 outbox/event feeds with HMAC-signed webhook
+delivery, SSE/WebSocket log streaming, cursor pagination/fields/sort,
+idempotency, workspace-delete finalizer/audit verification, quotas, Fleet
+REST/abort, ops resources, and cosign image/chart signing plus CycloneDX SBOM
+attestation. Gate 1.0.7 (`weftplane-gate:v1.0.7`) adds HA ops machinery (two
+replicas, PDB, leader election on Leases, optional HPA, `/readyz`,
+`/metrics`), `gate.enforced`/advisory mode, audit anchoring/verification, the
+retention tool, policy-pack Rego rejects, and fixes for AgentRelease condition
+stamps and Core-forwarded actor binding. Gateway 1.0.2
+(`weftplane-gateway:v1.0.2`) implements A2A and MCP proxying (no longer 501),
+adds durable budget counters to `/metrics`, and adds destination-scoped
+post-DNAT apiserver egress (`apiserverPodCIDRs`). Lens 1.0.2
+(`weftplane-lens:v1.0.2`) adds ingest quotas, aggregate metering, redaction
+ruleset v2/canary, span body
+capture, price book, retention/purge ledger, deploy-event ingest/query,
+migrations 003–008, chart NetworkPolicy/values, and a collector DaemonSet
+chart, with fixes for aggregate hashing, workspace partition checks, purge
+hardening, deploy-event cursor/authz/shape, leak guards, role split, and
+OTLP-JSON/GetTrace handling. Registry 1.0.3 (`weftplane-registry:v1.0.3`)
+adds inline publish staging, verification metadata for SBOM/provenance/scan
+attachments and SLSA statuses, a Trivy scanner hook, promotion fresh-scan
+gate, GHCR/Harbor/ECR OCI adapters, operational jobs, `/metrics`, configurable
+quotas/TTL/roots, and chart resources. Console 1.0.9 (`console:v1.0.9`)
+implements the reserved routes (`/publish`, `/deploy/new`,
+`/lens/deploy-events`, `/lens/reconciliation`, `/admin/workspaces`,
+`/settings/sessions`, `/link`), Lens deploy events, server-side IAM
+administration, policy pack authoring, deep links, and the aligned publish
+backend. Fleet 1.0.5 (`weftplane-fleet:v1.0.5`, agent chart 1.0.5) adds
+`:8081` `fleet_*` metrics, capabilities/defense probe, opt-in `rbacSync`,
+strict signer-key option, workspace ownership markers, cross-namespace
+AgentRelease resolution, and same-generation refresh; the default fleet
+namespace now matches Core (`weftplane-system`). Operator 1.0.5
+(`weftplane-operator:v1.0.5`) adds the Gateway lease-refresh loop and
+agent-runtime token reader, `eval/invoke`, SandboxRun release-digest C9,
+Studio NetworkPolicy ingress selector fix, `/metrics` auth RBAC, and webhook
+status-subresource coverage. Studio 1.0.3 (`weftplane-studio:v1.0.3`) aligns
+inline publish with Core, adds optional SemVer versions, PromptResolver,
+referral map-reduce, `policyPending`, and the C9 release-digest carrier, and
+fixes whoami role-name binding plus NetworkPolicy cross-namespace egress and
+selector alignment. `wftctl` 1.0.8 adds IAM/credential administration, local
+`render --file`, audit verify, Fleet status/abort, dashboard `--link`, publish
+contract alignment, output sanitization, and cosign/SBOM/Homebrew/Scoop
+release hardening.
+
+## Changed
+
+- Vendored Studio chart is now the released chart 1.0.3 verbatim under
+  `chart/weftplane/charts/weftplane-studio`: it is published to GHCR as
+  `weftplane-studio` chart 1.0.3 (`appVersion: 1.0.3`, Studio image
+  `v1.0.3`) and includes NetworkPolicy `platformNamespaces` and sandbox TCP
+  8080 egress, `config.rateLimitRunStarts`/`rateLimitWrites`/`rateLimitReads`
+  and `config.retentionDays`, the `weftplane.io/studio` pod label, and the
+  removal of `executor.evalModel` (eval sessions invoke the candidate's
+  in-sandbox endpoint). Umbrella values/docs aligned
+  (`studio.networkPolicy.platformNamespaces`, Studio NetworkPolicy posture,
+  executor requirements, and vendored-chart wording).
+- Fixed docs residue from the vendored Studio chart: removed stale
+  `executor.evalModel` requirements and refreshed overview/reference wording.
+- Gateway values pass-through: `gateway.networkPolicy.apiserverPodPorts:
+  [6443]` plus the explicit destination-scoping list
+  `gateway.networkPolicy.apiserverPodCIDRs: [0.0.0.0/0]` (one `ipBlock` per
+  CIDR, IPv4 or IPv6; rendered when `leaseKeys.secretName` is set). The
+  umbrella explicitly opts into any-destination (`[0.0.0.0/0]`) so post-DNAT
+  CNIs work out of the box — pin to the cluster's node/pod CIDR(s) in
+  production; the gateway chart fails render if ports are non-empty and CIDRs
+  empty; `apiserverPodPorts: []` opts out. Umbrella network-policy docs
+  aligned across the chart README and
+  administration/installation/configuration references.
+
+## Fixed
+
+- DB-bootstrap now pre-creates the NOLOGIN roles `lens_writer` and
+  `lens_reader` alongside `studio`, so Lens migration 005 skips `CREATE ROLE`
+  and succeeds as the non-superuser `wp_lens` without `CREATEROLE`.
+- Docs now state the Istio TLS-origination requirement for a TLS-enabled
+  Gateway agent listener (`gateway.agentTls.secretName` set): add a
+  DestinationRule (`trafficPolicy.tls.mode: SIMPLE`, with SNI/caCertificates
+  as appropriate) for the `weftplane-gateway` Service, matching Studio;
+  nginx/ALB presets switch to `backend-protocol: HTTPS` automatically and the
+  chart renders no DestinationRule.
+
+## Notes
+
+- Target component set: core 1.0.10, gate 1.0.7, gateway 1.0.2, lens 1.0.2,
+  registry 1.0.3, console 1.0.9, fleet 1.0.5, operator 1.0.5, studio 1.0.3
+  (vendored), agent 1.0.5, `wftctl` 1.0.8.
+- Studio 1.0.3 requires Core 1.0.9+ (for `workspaceId` in `/v1/whoami`
+  bindings); this umbrella pins Core 1.0.10.
+- Gateway post-DNAT apiserver egress: `gateway.networkPolicy.apiserverPodPorts:
+  [6443]` is destination-scoped by `gateway.networkPolicy.apiserverPodCIDRs`
+  (`[0.0.0.0/0]` in the umbrella — an explicit any-destination opt-in so
+  post-DNAT CNIs work out of the box; one `ipBlock` per CIDR, IPv4 or IPv6;
+  rendered only when `leaseKeys.secretName` is set). Pin the CIDRs to the
+  cluster's node/pod CIDR(s) in production. The Gateway chart fails render if
+  `apiserverPodPorts` is non-empty and `apiserverPodCIDRs` is empty;
+  `apiserverPodPorts: []` opts out on CNIs that preserve port 443. Gate,
+  Operator, and Fleet `apiserverPodPorts` behavior is unchanged.
+- Upgrade caveat: when overriding values, keep
+  `gateway.networkPolicy.apiserverPodCIDRs` non-empty whenever
+  `apiserverPodPorts` is non-empty; setting `apiserverPodCIDRs: []` with
+  non-empty ports fails render. Pin the CIDRs to the cluster's node/pod
+  CIDR(s) in production.
+- `wftctl` 1.0.8 still defaults `wftctl agent install --chart-version` to 1.0.3
+  while the current Agent chart is 1.0.5; pass `--chart-version 1.0.5`
+  explicitly.
+
+## Install
+
+```sh
+helm upgrade --install weftplane oci://ghcr.io/weftplane/weftplane \
+  --version 1.2.5 -n weftplane-system --create-namespace
+```
+
+Do not add `--wait` to a first install (the post-install DB bootstrap hook must
+run first). For an existing release, pass your values file or `--reuse-values`.
+Full walkthrough: [docs/installation.md](docs/installation.md); upgrades:
+[Administration §7.1](docs/administration.md#71-upgrades).
+
+## Known gaps in this release
+
+See [Administration §8](docs/administration.md#8-limitations) and the
+[README known-gaps list](README.md#status-and-known-gaps). In short: one umbrella
+release per cluster; embedded datastores and Fleet are single-replica (Fleet
+leader election is not implemented); Studio is vendored/disabled by default and
+requires Core 1.0.9+; install-source verification is incomplete (the umbrella
+chart release has no cosign signing or SBOM attestation, and the Lens, Registry,
+and Fleet release workflows lack image/chart signing and SBOM attestation); the
+`AgentWorkflow` engine is not implemented; `wftctl` 1.0.8 defaults
+`--chart-version` to 1.0.3 (Agent chart is 1.0.5); Lens internal-class query
+tokens are not mTLS-wired; there is no managed backup/restore or PKI/rotation
+tooling; and the supported Kubernetes claim remains N-2 (1.33–1.35; 1.36/1.37
+validated, not claimed).
+
+---
+
 # weftplane (umbrella) — v1.2.4
 
 Released 2026-12-27. Feature and hardening train: Core 1.0.9, Fleet 1.0.4,
@@ -54,6 +193,28 @@ explicit post-DNAT apiserver egress defaults for Gate, Operator, and Fleet.
   (vendored), agent 1.0.4, `wftctl` 1.0.7 (CLI unchanged).
 - Studio 1.0.2 requires Core 1.0.9+ (for `workspaceId` in `/v1/whoami`
   bindings).
+
+## Install
+
+```sh
+helm install weftplane oci://ghcr.io/weftplane/weftplane \
+  --version 1.2.4 -n weftplane-system --create-namespace
+```
+
+Do not add `--wait` to a first install (the post-install DB bootstrap hook must
+run first). Full walkthrough: [docs/installation.md](docs/installation.md);
+upgrades: [Administration §7.1](docs/administration.md#71-upgrades).
+
+## Known gaps in this release
+
+See [Administration §8](docs/administration.md#8-limitations) and the
+[README known-gaps list](README.md#status-and-known-gaps). In short: one umbrella
+release per cluster; embedded datastores and Fleet are single-replica; Studio
+is vendored/disabled by default; Core 1.0.x artifact publishing is not
+implemented; the `AgentWorkflow` engine is not implemented; `wftctl` 1.0.7
+defaults `--chart-version` to 1.0.3 (Agent chart is 1.0.4); Lens internal-class
+query tokens are not mTLS-wired; and there is no cosign/SBOM verification of
+release artifacts or managed backup/rotation tooling.
 
 ---
 
@@ -326,6 +487,9 @@ path for v1.0.0).
 
 ## Notes
 
-- Phase exit criteria tracked in docs/plan-platform.md; S3, S4 (all
-  exits), and Phase-4 exits #1–#4 ticked with recorded evidence.
+- Phase exit criteria were tracked in the internal plan ledger
+  (`docs/plan-platform.md`, retired from the repo before v1.0.1; the
+  platform design record is now [`docs/design/design-platform.md`](docs/design/design-platform.md));
+  S3, S4 (all exits), and Phase-4 exits #1–#4 were ticked with recorded
+  evidence at the time.
 - Studio remains a stub, deferred post-GA (plan amendment df860cf).

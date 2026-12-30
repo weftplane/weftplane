@@ -15,7 +15,7 @@ Policy references:
 - **Compatibility** — the supported Kubernetes window is N-2 minor
   versions (currently 1.33–1.35); the component set and protocol pins for
   this release are listed in [Installation §1.1](installation.md#11-component-versions-current-release-set)
-  and in the [v1.2.4 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.4).
+  and in the [v1.2.5 release notes](https://github.com/weftplane/weftplane/releases/tag/v1.2.5).
 - **Deprecation** — deprecations get at least two minor releases of
   notice; breaking changes require a major version (§D13 of the
   [platform design record](design/design-platform.md)). REST APIs are
@@ -33,17 +33,17 @@ model and tool traffic, and metering the result.
 
 | Component | Chart (`oci://ghcr.io/weftplane/<chart>`) | Version | Role |
 |---|---|---|---|
-| Umbrella | `weftplane` | 1.2.4 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
-| Core | `weftplane-core` | 1.0.9 | REST API server: workspaces, IAM, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
-| Registry | `weftplane-registry` | 1.0.2 | Artifact storage (OCI), search, curation, referral validation |
-| Operator | `weftplane-operator` | 1.0.4 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
-| Gate | `weftplane-gate` | 1.0.6 | Policy engine: fail-closed admission, approvals, hash-chained audit |
-| Fleet | `weftplane-fleet` | 1.0.4 | Multi-cluster placement and staged rollouts with abort |
-| Gateway | `weftplane-gateway` | 1.0.1 | Model routing, MCP proxying, A2A endpoint, budgets and run leases |
-| Lens | `weftplane-lens` | 1.0.1 | Usage/telemetry ingest and query API |
-| Console | `weftplane-console` | 1.0.8 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
-| Studio | `weftplane-studio` | 1.0.2 | Agent authoring studio (drafts, evalsets, runs, grading) — optional, **disabled by default**, no deploy/inference critical path |
-| Agent | `weftplane-agent` | 1.0.4 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
+| Umbrella | `weftplane` | 1.2.5 | One-command install: core, gate, gateway, lens, registry, console, fleet, operator, embedded Postgres, embedded OCI registry, Ingress |
+| Core | `weftplane-core` | 1.0.10 | REST API server: workspaces, IAM, publish orchestration, eventing/webhooks, orchestration hub, **and the Weft Agent control-stream hub (port 9443)** |
+| Registry | `weftplane-registry` | 1.0.3 | Artifact storage (OCI), search, curation, verification metadata, publish staging |
+| Operator | `weftplane-operator` | 1.0.5 | `agents.weftplane.io` CRDs, controllers, runtime adapters (kagent first) |
+| Gate | `weftplane-gate` | 1.0.7 | Policy engine: fail-closed admission, approvals, hash-chained audit, HA ops machinery |
+| Fleet | `weftplane-fleet` | 1.0.5 | Multi-cluster placement and staged rollouts with abort |
+| Gateway | `weftplane-gateway` | 1.0.2 | Model routing, budgets and run leases; A2A v0.3.0 endpoint and MCP proxy |
+| Lens | `weftplane-lens` | 1.0.2 | Usage/telemetry ingest and query API; quotas, price book, purge, deploy events |
+| Console | `weftplane-console` | 1.0.9 | Web UI (BFF + SPA); talks to Core and Lens through its own backend |
+| Studio | `weftplane-studio` | 1.0.3 | Agent authoring studio (drafts, evalsets, runs, grading) — optional, **disabled by default**, no deploy/inference critical path |
+| Agent | `weftplane-agent` | 1.0.5 | Runs in each workload cluster; egress-only connection to the management plane — **not installed by the umbrella** |
 
 The CLI (`wftctl`) ships as a release binary, not a chart. Fleet and the
 Agent are two charts from the same repository (`charts/fleet` and
@@ -61,8 +61,9 @@ Four paths cover the platform (full detail in
    is reconciled by the Operator; Gate evaluates it at admission and its
    condition writer stamps `PolicyCompliant` on the status; once that
    condition is `True` the enabled adapter renders runtime resources.
-3. **Data path** — agent pods send model/MCP/A2A traffic through the
-   Gateway to external providers and servers.
+3. **Data path** — agent pods send model traffic through the Gateway to
+   external providers, with the A2A v0.3.0 endpoint and MCP proxy served by
+   Gateway 1.0.2.
 4. **Cluster path** — the Weft Agent holds one outbound TLS connection
    to **Core's agent hub (port 9443)**; desired state flows down, status
    flows up.
@@ -127,17 +128,18 @@ restrict them at the edge.
   `ghcr.io/weftplane` and pull **anonymously** — the org is public, so
   no `helm registry login` or image-pull credentials are needed unless
   you mirror artifacts into a private registry. If you do use a private
-  registry: the core, registry, gate, gateway, lens, and operator charts
-  accept an `imagePullSecrets` value; the fleet, agent, and console
+  registry: the core, registry, gate, gateway, lens, operator, and studio
+  charts accept an `imagePullSecrets` value; the fleet, agent, and console
   charts do not expose one — deliver node-level credentials or use a
-  mirrored registry for those images.
+  mirrored registry for those images (the embedded Postgres/OCI pods and
+  hook Jobs also have no `imagePullSecrets` field).
 - **An OIDC issuer** (recommended, not required). Without one, OIDC
   login is unavailable but bootstrap and API-token authentication still
   work — see §6.1.
-- **`wftctl` 1.0.7** — the CLI release matching this chart, from the
+- **`wftctl` 1.0.8** — the CLI release matching this chart, from the
   [weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases)
   (multi-platform archives with SHA-256 checksums) or
-  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.7`.
+  `go install github.com/weftplane/weftplane-cli/cmd/wftctl@v1.0.8`.
   `wftctl version` must print a release number — a
   binary printing `dev` is not a release build.
 - **Sizing baseline** (single-cluster topology, from the platform design
@@ -229,7 +231,7 @@ applies an idempotent contract:
 
 | Item | Created |
 |---|---|
-| Login roles | `wp_core`, `wp_gate`, `wp_gateway`, `wp_lens`, `wp_registry`, `wp_studio` (LOGIN; `wp_studio` also `CREATEROLE`) and `studio` (NOLOGIN) |
+| Login roles | `wp_core`, `wp_gate`, `wp_gateway`, `wp_lens`, `wp_registry`, `wp_studio` (LOGIN; `wp_studio` also `CREATEROLE`) and `studio`, `lens_writer`, `lens_reader` (NOLOGIN) |
 | Schemas (owner) | `iam` + `events` (`wp_core`), `gate` (`wp_gate`), `gateway` (`wp_gateway`), `lens` (`wp_lens`), `registry` (`wp_registry`), `studio` (`wp_studio`) |
 | Grants | `CONNECT, CREATE` on the database for each `wp_*` role; `USAGE, CREATE` on each component's own schema; `USAGE` on `studio` for the `studio` role |
 | Extensions | `citext` and `pg_trgm`, as the admin |
@@ -321,25 +323,25 @@ install starts with none — add provider keys before runs can infer.
 Charts and images live in the same GHCR org but in different tag
 spaces — this trips everyone eventually:
 
-- **Charts use bare semver:** `--version 1.2.4` for the umbrella, `1.0.9`
+- **Charts use bare semver:** `--version 1.2.5` for the umbrella, `1.0.10`
   for Core, and so on. Chart package names are the full repository names
   (`weftplane-core`, …, `weftplane-console`, `weftplane-studio`); the Lens
   chart is `weftplane-lens`. Components version independently — the current
   per-chart set is in §4.2.
-- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.9`. Never
-  pull an image at bare `1.0.9` — that tag belongs to the chart. One
+- **Images use a `v`-tag:** `ghcr.io/weftplane/<image>:v1.0.10`. Never
+  pull an image at bare `1.0.10` — that tag belongs to the chart. One
   naming exception: the Console **image** package is bare `console`
-  (`ghcr.io/weftplane/console:v1.0.8`); `weftplane-console` is the chart
+  (`ghcr.io/weftplane/console:v1.0.9`); `weftplane-console` is the chart
   only. The Studio chart derives its default image tag from `appVersion`:
-  the published chart 1.0.2 and the umbrella's vendored copy
-  (`appVersion: 1.0.2`) both use `v1.0.2`.
+  the published chart 1.0.3 and the umbrella's vendored copy
+  (`appVersion: 1.0.3`) both use `v1.0.3`.
 
 All images are multi-arch (linux/amd64 + linux/arm64).
 
 ### 4.2 One-command install
 
 ```sh
-helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
   -n weftplane-system --create-namespace
 ```
 
@@ -347,15 +349,15 @@ This installs, by default:
 
 | Component | Chart version | Enabled |
 |---|---|---|
-| Core | 1.0.9 | yes |
-| Gate | 1.0.6 | yes |
-| Gateway | 1.0.1 | yes |
-| Lens | 1.0.1 | yes |
-| Registry | 1.0.2 | yes (backend → embedded `weftplane-oci`) |
-| Console | 1.0.8 | yes |
-| Fleet | 1.0.4 | yes |
-| Operator | 1.0.4 | yes |
-| Studio | 1.0.2 | **no** |
+| Core | 1.0.10 | yes |
+| Gate | 1.0.7 | yes |
+| Gateway | 1.0.2 | yes |
+| Lens | 1.0.2 | yes |
+| Registry | 1.0.3 | yes (backend → embedded `weftplane-oci`) |
+| Console | 1.0.9 | yes |
+| Fleet | 1.0.5 | yes |
+| Operator | 1.0.5 | yes |
+| Studio | 1.0.3 | **no** |
 | PostgreSQL (embedded) | `postgres:17.6-alpine` | yes |
 | OCI registry (embedded) | `registry:2.8.3` | yes |
 | Ingress | — | yes |
@@ -389,6 +391,9 @@ namespace-dependent values together:
 - `gateway.networkPolicy.gateCoreEgressNamespaces`
 - `gateway.networkPolicy.studioIngressNamespaces`
 - `studio.networkPolicy.allowedPeerNamespaces`
+
+If Core, Gateway, or Lens run outside the release namespace, also list those
+namespaces in `studio.networkPolicy.platformNamespaces`.
 
 If you enable the Console's Lens integration, also set
 `console.lens.egressNamespace` to the release namespace.
@@ -436,9 +441,13 @@ Operator stay cluster-internal and never get an Ingress.
   backend-protocol annotation under `ingress.services.studio.annotations`.
 - **The Gateway agent listener is plaintext in-cluster** (`gateway.agentTls.secretName=""`):
   the Ingress terminates TLS for external callers, and the controller talks
-  HTTP to port 8443. For EKS set `ingress.className: alb` and a certificate
-  ARN (or cert-manager); for AKS use `nginx` (or the managed
-  `webapprouting` class).
+  HTTP to port 8443. Set `gateway.agentTls.secretName` to serve TLS on 8443:
+  nginx/ALB presets then switch the Gateway backend to `HTTPS`, and with istio
+  you must add a DestinationRule (trafficPolicy `tls` mode `SIMPLE`, with
+  SNI/caCertificates as appropriate) for the Gateway Service — the same
+  requirement as Studio; the chart does not render one. For EKS set
+  `ingress.className: alb` and a certificate ARN (or cert-manager); for AKS
+  use `nginx` (or the managed `webapprouting` class).
 
 ### 4.5 Component value reference
 
@@ -583,6 +592,14 @@ Several values depend on the namespace — see §4.3.
   `leaseKeys.secretName: gateway-lease-keys` (key `current.pem`).
 - `networkPolicy.gateCoreEgressNamespaces: [weftplane-system]`,
   `networkPolicy.studioIngressNamespaces: [weftplane-system]`.
+- `networkPolicy.apiserverPodPorts: [6443]` — extra apiserver pod ports for
+  post-DNAT CNIs (Calico/Canal Service `:443` → node `:6443`), rendered only
+  when `leaseKeys.secretName` is set; destinations are pinned by
+  `networkPolicy.apiserverPodCIDRs` (one `ipBlock` per CIDR, IPv4 or IPv6),
+  which the umbrella sets to the explicit any-destination opt-in
+  `[0.0.0.0/0]` — pin it to the cluster's node/pod CIDR(s) in production.
+  The chart fails render if ports are non-empty and CIDRs empty;
+  `apiserverPodPorts: []` omits the rule on CNIs that preserve 443.
 - `replicaCount` defaults to 2 with a PDB of `minAvailable: 1`.
 
 **Console (`console.*`)**
@@ -622,14 +639,20 @@ Several values depend on the namespace — see §4.3.
 - `gateway.url: http://weftplane-gateway:8443` enables the token exchange +
   infer surfaces; unset disables run/judge.
 - `executor.enabled: false`; enabling it requires `core.url`, the principal
-  Secret, `gateway.url`, and `executor.evalModel`, and pins
-  `replicaCount` to 1.
+  Secret, and `gateway.url`, and pins `replicaCount` to 1. There is no
+  eval-model setting: evaluation sessions invoke the candidate's in-sandbox
+  endpoint.
 - `networkPolicy.databaseCIDR` is wide by default and
   `networkPolicy.probeCIDR` is a placeholder — pin both per cluster in
-  production. `networkPolicy.allowedPeerNamespaces: [weftplane-system]`.
-- The umbrella's vendored Studio chart 1.0.2 and the published chart 1.0.2
-  both default to `ghcr.io/weftplane/weftplane-studio:v1.0.2`
-  (`appVersion: 1.0.2`). Studio 1.0.2 requires Core 1.0.9+ for `workspaceId`
+  production. `networkPolicy.allowedPeerNamespaces: [weftplane-system]`;
+  `networkPolicy.platformNamespaces: []` adds Core/Gateway/Lens egress peers
+  in namespaces beyond the release namespace (the release namespace is always
+  included). Egress to sandbox namespaces labeled
+  `weftplane.io/sandbox=true` is always allowed on TCP 8080 (Service port 80
+  DNATs to adapter port 8080).
+- The umbrella's vendored Studio chart 1.0.3 and the published chart 1.0.3
+  both default to `ghcr.io/weftplane/weftplane-studio:v1.0.3`
+  (`appVersion: 1.0.3`). Studio 1.0.3 requires Core 1.0.9+ for `workspaceId`
   workspace UUIDs.
 
 **Resource defaults**
@@ -676,7 +699,7 @@ cluster after registering the cluster (§6.3). The Agent's hub is **Core**:
 `hub.endpoint` points at Core's internal 9443 listener, reached from the
 workload cluster via TLS passthrough; it defaults to Core's in-cluster
 service address and must be set explicitly when the workload cluster does
-not run Core. Agent chart 1.0.4 derives the rest:
+not run Core. Agent chart 1.0.5 derives the rest:
 
 - `cluster.name=<registered-name>` is render-required (byte-identical to the
   `wftctl cluster register --name` value). 1.0.2 rendered without it and then
@@ -778,7 +801,7 @@ The platform's internal conventions:
 - Policy evaluation for deploys is Gate's evaluation pipeline; the umbrella
   sets `operator.policy.source=gate`, so the Operator renders a release only
   once Gate has stamped `PolicyCompliant=True` on it.
-- Policy packs load from `gate.policyPacks`: Gate chart 1.0.6 renders the
+- Policy packs load from `gate.policyPacks`: Gate chart 1.0.7 renders the
   inline JSON as ConfigMap `gate-packs` (key `packs.json`), mounts it at
   `/etc/weftplane-gate/policies`, and sets
   `GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json`; an upgrade
@@ -818,6 +841,9 @@ Verified defaults for the rate-limit table (override per environment):
 | A2A requests per workspace | 120 |
 | Token exchanges per caller | 30 |
 
+The MCP and A2A limits apply to the live Gateway 1.0.2 A2A/MCP routes; model
+routing, token budgets, and run leases are live.
+
 Other runtime knobs: `gateway.features` (`mcpProxy`, `a2a`, `directPath`),
 `gateway.bodyCaptureDefault` (default `false` — request/response body
 capture is opt-in per route), and `gateway.providerEgress` — an informational
@@ -838,25 +864,32 @@ none — apply your own namespace isolation for those. Keys to know:
 |---|---|---|
 | Gate | `networkPolicy.apiserverIngressCIDR`, `allowEgressCIDR`, `allowReleaseNamespace`, `registryPodPorts`, `apiserverPodPorts` | Kubelet/apiserver ingress allowed; `allowEgressCIDR` defaults to `0.0.0.0/0` (any destination on 443/6443/9443/5432); `registryPodPorts` covers OCI backends whose pods are reached post-DNAT; `apiserverPodPorts` defaults to `[6443]` and adds port 6443 to Gate's `allowEgressCIDR` ipBlock rule for post-DNAT CNIs (destination follows `allowEgressCIDR`); `[]` omits port 6443 from the rule (rule remains); on post-DNAT CNIs `allowEgressCIDR` must cover node/pod destination IPs |
 | Operator | `networkPolicy.apiserverIngressCIDR`, `allowEgressCIDR`, `registryPodPort`, `apiserverPodPorts` | `apiserverIngressCIDR` and `allowEgressCIDR` both default to `0.0.0.0/0` (permissive ingress and egress); `registryPodPort` for the OCI backend; `apiserverPodPorts` defaults to `[6443]` (egress to `0.0.0.0/0` TCP; `[]`/`{}` opts out; render-time validated 1..65535; on post-DNAT CNIs `allowEgressCIDR` must cover node/pod destination IPs) |
-| Gateway | `networkPolicy.apiServerCIDR` (release watcher + TokenReview), `dnsPorts`, `gateCoreEgressNamespaces`, `studioIngressNamespaces` | Egress to apiserver + DNS; Gate/Core egress scoped to the release namespace; when `providerEgress` is non-empty the NetworkPolicy allows **any** destination on `:443` (`providerEgress` is informational, not an allowlist) |
+| Gateway | `networkPolicy.apiServerCIDR` (release watcher + TokenReview), `apiserverPodPorts`, `apiserverPodCIDRs`, `dnsPorts`, `gateCoreEgressNamespaces`, `studioIngressNamespaces` | Egress to apiserver + DNS; `apiserverPodPorts` defaults to `[6443]` and destinations are pinned by `apiserverPodCIDRs` (`[0.0.0.0/0]` in the umbrella — an explicit any-destination opt-in; pin per cluster); rendered only when `leaseKeys.secretName` is set; the chart fails render if ports are non-empty and CIDRs empty; `apiserverPodPorts: []` opts out; Gate/Core egress scoped to the release namespace; when `providerEgress` is non-empty the NetworkPolicy allows **any** destination on `:443` (`providerEgress` is informational, not an allowlist) |
 | Fleet | `networkPolicy.coreNamespace`, `networkPolicy.apiserverPodPorts` | Egress to Core in `coreNamespace` on `:9443`, pinned apiserver Service port `:443`, extra apiserver pod ports in `apiserverPodPorts` (default `[6443]`) to `0.0.0.0/0` TCP for post-DNAT CNIs, and DNS in `kube-system`; `[]` omits the extra rule |
 | Agent | `networkPolicy.apiserverCidr`, `hubCidr`, `apiserverPort`, `allowAnyEgress` | **Pinned by default** — the two CIDRs are required keys; `apiserverPort` auto-derives 6443 from auto-detected node CIDRs (explicit CIDRs default to 443) |
 | Console | `networkPolicy.profile` (`core` or `open`) | `core`: DNS + egress to `coreNamespace:corePort` only |
-| Studio | `networkPolicy.databaseCIDR`, `probeCIDR`, `allowedPeerNamespaces` | Database egress port-pinned to 5432; `probeCIDR` is a placeholder — pin both in production |
+| Studio | `networkPolicy.databaseCIDR`, `probeCIDR`, `allowedPeerNamespaces`, `platformNamespaces` | Database egress port-pinned to 5432; `probeCIDR` is a placeholder — pin both in production; egress to Core/Gateway/Lens is pod-label-selected in the release namespace plus `platformNamespaces`; sandbox namespaces labeled `weftplane.io/sandbox=true` are always allowed on TCP 8080 |
 
 The Gate and Operator ingress CIDRs, the Gate egress CIDR, and Fleet's
 apiserver port rules are permissive defaults: pin them to your
 control-plane/apiserver, registry, and database CIDRs in production. The
 umbrella defaults the namespace-scoped values to `weftplane-system` (§4.3).
-On CNIs that rewrite service IPs (post-DNAT), Gate, Operator, and Fleet ship
-`networkPolicy.apiserverPodPorts: [6443]` natively (Gate 1.0.6; Operator/Fleet
-1.0.4+; the umbrella sets explicit defaults for all three); set `[]` on CNIs
-that preserve destination port 443. Agent `apiserverPort` auto-derives 6443
-from auto-detected node CIDRs, while explicit CIDRs default to 443. Gate also
-has `registryPodPorts` and Operator has `registryPodPort`. On post-DNAT CNIs,
-Gate and Operator `networkPolicy.allowEgressCIDR` must cover node/pod
-destination IPs (Gate's `apiserverPodPorts` adds 6443 to that existing rule;
-Operator's per-port rule targets `allowEgressCIDR`).
+On CNIs that rewrite service IPs (post-DNAT), Gate, Operator, Fleet, and
+Gateway support `networkPolicy.apiserverPodPorts` (Gate 1.0.7; Operator/Fleet
+1.0.5+; Gateway renders the rule when `leaseKeys.secretName` is set and pins
+destinations with `networkPolicy.apiserverPodCIDRs`, default `[0.0.0.0/0]` in
+the umbrella as an explicit any-destination opt-in — pin it per cluster; the
+chart fails render if ports are non-empty and CIDRs empty). Set
+`apiserverPodPorts: []` on CNIs that preserve destination port 443 to omit the
+rule. Agent `apiserverPort` auto-derives 6443 from auto-detected node CIDRs,
+while explicit CIDRs default to 443. Gate also has `registryPodPorts` and
+Operator has `registryPodPort`. Gate and Operator/Fleet keep their existing
+`apiserverPodPorts` behavior: on post-DNAT CNIs, Gate and Operator
+`networkPolicy.allowEgressCIDR` must cover node/pod destination IPs (Gate's
+`apiserverPodPorts` adds 6443 to that existing rule; Operator's per-port rule
+targets `allowEgressCIDR`), and Fleet's extra port rule allows
+`0.0.0.0/0` TCP. The Gateway rule allows only its `apiserverPodCIDRs`
+destinations.
 
 ### 5.6 Storage backends
 
@@ -908,8 +941,9 @@ burns the token atomically **before** the bootstrap checklist runs. The
 checklist executes through Core REST — creating workspace `default` (or
 adopting it), project `default` in it, and granting the session's own
 principal `admin` at `workspace:default` — and prints report lines such as
-`workspace default: created` (it does not print commands; `wftctl` has no
-`iam` command group). The CLI persists a refreshable admin session in the OS
+`workspace default: created` (it does not print commands; `wftctl` 1.0.8
+adds the `iam` command group for workspace/project/binding/service-account/
+token administration afterward). The CLI persists a refreshable admin session in the OS
 keyring (`wftctl logout` revokes it). If a checklist step fails, the session
 is still persisted and the error is printed, so you can finish the remaining
 steps through the Core REST API. Create real users and service accounts
@@ -999,7 +1033,8 @@ are covered in [Identity, SSO, and access](identity.md).
    ```
 
    `--name` is an alias for `--cluster`; `--chart-version` defaults to 1.0.3
-   (pass `--chart-version 1.0.4` for the current Agent chart release);
+   in `wftctl` 1.0.8 (a known lag behind the current Agent chart 1.0.5) —
+   pass `--chart-version 1.0.5` for the current Agent chart release;
    `--rolebinding-namespaces` overrides auto-detection. If the bootstrap
    token is already burned (409), the command rotates it and continues, so
    register→install is safe. From a remote hub cluster, add
@@ -1216,16 +1251,22 @@ Hook failures (secret-bootstrap, db-bootstrap, gate-vwc-cabundle), missing
 DSN Secrets, Ingress 404/502, Studio TLS/backend-protocol, and storage-class
 issues are covered in [Troubleshooting](troubleshooting.md).
 
-### 7.6 Artifact publishing (v1.0.x limitation)
+### 7.6 Artifact publishing
 
-Artifact-bearing AgentReleases cannot reach `PolicyCompliant` on v1.0.x:
-`wftctl publish` targets Core publish orchestration that Core v1.0.x does
-not implement (verified through v1.0.5; 404), the Registry's push plan is
-host-less while the CLI requires a host-qualified ref, and no push
-credentials are issued — so no Registry publish record can be created.
-Gate's baseline `publish-committed` rule therefore denies such releases by
-design; use pinless-inline definitions until publish ships
-([Troubleshooting](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
+Artifact publishing is supported in this release set. Core 1.0.10 exposes
+publish orchestration (`POST /v1/workspaces/{ws}/publishes`, inline and
+staged) plus publish-session proxy routes; Registry 1.0.3 stages inline
+publishes and records verification metadata; Studio 1.0.3 aligns its inline
+agent publish to the Core route; Console 1.0.9 and `wftctl` 1.0.8 use the
+same contract.
+
+An artifact-bearing `AgentRelease` still fails closed until a Registry
+publish record exists for its digest: Gate's baseline `publish-committed`,
+`not-tombstoned`, and `deploy-visible` rules deny it by design. Publish
+through Core's publish orchestration or the aligned Studio/`wftctl` flow
+first, then Gate's publish pre-check evaluates the release; use
+pinless-inline `AgentDefinition`s only when you intentionally avoid
+artifacts ([Troubleshooting](troubleshooting.md#a-release-parks-waiting-for-a-policy-gate-decision-policycompliant-absent)).
 
 ## 8. Limitations
 
@@ -1252,16 +1293,24 @@ Stated plainly, so you can plan around them:
 - **Per-component charts are an advanced/legacy path.** The umbrella chart
   is the supported one-command install; installing components individually
   requires manual datastore provisioning and secret staging (§4.7).
-- **No cosign/SBOM verification of released images or charts.** The
-  platform verifies artifacts *inside* the platform (Gate policy,
-  Agent signer keys), but there is no published verification story for
-  the released GHCR images/charts themselves — do not claim
-  supply-chain verification of your install source.
+- **Install-source verification is incomplete.** The platform verifies
+  artifacts *inside* the platform (Gate policy, Agent signer keys), but the
+  umbrella chart release itself still has no cosign signing or SBOM
+  attestation, and the Lens, Registry, and Fleet release workflows still lack
+  image/chart signing and SBOM attestation (Core, Gate, Gateway, Operator,
+  CLI, and Studio releases publish signatures/SBOMs).
 - **The AgentWorkflow CRD is registered but the workflow engine is
   not implemented.** The kind ships; nothing reconciles it into
   executions.
+- **`wftctl agent install` defaults to Agent chart 1.0.3.** `wftctl` 1.0.8
+  still defaults `--chart-version` to 1.0.3 while the current Agent chart is
+  1.0.5; pass `--chart-version 1.0.5` explicitly (§6.3).
 - **Lens stores telemetry in Postgres.** A columnar telemetry store is
   a design-direction item, not something you can configure today.
+- **Lens `internal`-class query tokens are not mTLS-wired.** The 9443 query
+  listener is token-gated and plaintext in-cluster for that class; mTLS
+  wiring is not implemented in Lens 1.0.2 (§3.2 of
+  [Configuration](configuration.md#32-query-tokens-console-integration)).
 - **Validated on kind (dev profile) and on a production-grade RKE2
   cluster with durable PVC-backed datastores.** The N-2 Kubernetes
   window (1.33–1.35) is the supported claim; broader distribution

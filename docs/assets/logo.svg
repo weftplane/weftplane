@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Weftplane">
+  <defs>
+    <linearGradient id="wp-logo-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#57c2b2"/>
+      <stop offset="1" stop-color="#2b8178"/>
+    </linearGradient>
+  </defs>
+  <path d="M6 18 L20 50 L32 26 L44 50 L58 18" fill="none" stroke="url(#wp-logo-gradient)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M17 18 L32 48 L47 18" fill="none" stroke="url(#wp-logo-gradient)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+  <circle cx="32" cy="36" r="5" fill="#57c2b2"/>
+</svg>

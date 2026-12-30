@@ -1,0 +1,57 @@
+/* Landing-page hero and brand accents for the Weftplane docs site. */
+:root {
+  --md-primary-fg-color: #2b8178;
+  --md-primary-fg-color--light: #57c2b2;
+  --md-primary-fg-color--dark: #1d5e58;
+  --md-accent-fg-color: #2b8178;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #2b8178;
+  --md-primary-fg-color--light: #57c2b2;
+  --md-primary-fg-color--dark: #1d5e58;
+  --md-accent-fg-color: #57c2b2;
+}
+
+.hero {
+  text-align: center;
+  padding: 1.5rem 0 0.5rem;
+}
+
+.hero-image {
+  max-width: 100%;
+  border-radius: 0.6rem;
+  margin-bottom: 1rem;
+}
+
+.hero-tagline {
+  font-size: 1.2rem;
+  font-weight: 600;
+  margin: 0.5rem auto 1rem;
+  max-width: 48rem;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  justify-content: center;
+  margin: 1rem 0 1.5rem;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.9rem;
+  margin: 1.2rem 0;
+}
+
+.card {
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+}
+
+.card h3 {
+  margin-top: 0;
+}

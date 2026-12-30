@@ -2,8 +2,8 @@ apiVersion: v2
 name: weftplane
 description: Umbrella chart for the Weftplane platform — installs the full stack with sane defaults.
 type: application
-version: 1.2.4
-appVersion: 1.2.4
+version: 1.2.5
+appVersion: 1.2.5
 
 dependencies:
   # Each dependency is aliased to its short component key so that the values
@@ -13,47 +13,50 @@ dependencies:
   - name: weftplane-core
     alias: core
     repository: oci://ghcr.io/weftplane
-    version: 1.0.9
+    version: 1.0.10
     condition: core.enabled
   - name: weftplane-gate
     alias: gate
     repository: oci://ghcr.io/weftplane
-    version: 1.0.6
+    version: 1.0.7
     condition: gate.enabled
   - name: weftplane-gateway
     alias: gateway
     repository: oci://ghcr.io/weftplane
-    version: 1.0.1
+    version: 1.0.2
     condition: gateway.enabled
   - name: weftplane-lens
     alias: lens
     repository: oci://ghcr.io/weftplane
-    version: 1.0.1
+    version: 1.0.2
     condition: lens.enabled
   - name: weftplane-registry
     alias: registry
     repository: oci://ghcr.io/weftplane
-    version: 1.0.2
+    version: 1.0.3
     condition: registry.enabled
   - name: weftplane-console
     alias: console
     repository: oci://ghcr.io/weftplane
-    version: 1.0.8
+    version: 1.0.9
     condition: console.enabled
   - name: weftplane-fleet
     alias: fleet
     repository: oci://ghcr.io/weftplane
-    version: 1.0.4
+    version: 1.0.5
     condition: fleet.enabled
   - name: weftplane-operator
     alias: operator
     repository: oci://ghcr.io/weftplane
-    version: 1.0.4
+    version: 1.0.5
     condition: operator.enabled
-  # Studio chart 1.0.2 is published to GHCR, and the umbrella vendors the chart
-  # from studio repo tag v1.0.2 verbatim under charts/weftplane-studio.
+  # Studio chart 1.0.3 is published to GHCR; under charts/weftplane-studio the
+  # umbrella vendors chart 1.0.3 verbatim (appVersion 1.0.3, Studio image
+  # v1.0.3), including NetworkPolicy platformNamespaces + sandbox TCP 8080
+  # egress, config.rateLimitRunStarts/Writes/Reads + config.retentionDays, the
+  # weftplane.io/studio pod label, and the removal of executor.evalModel.
   - name: weftplane-studio
     alias: studio
     repository: ""
-    version: 1.0.2
+    version: 1.0.3
     condition: studio.enabled

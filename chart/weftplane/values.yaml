@@ -136,7 +136,7 @@ gate:
     secretKey: url
   policyClients: sa/gateway
   # Inline policy packs, passed straight through to the Gate subchart as a
-  # JSON string. Gate chart 1.0.6 renders them as a ConfigMap named
+  # JSON string. Gate chart 1.0.7 renders them as a ConfigMap named
   # gate-packs (key packs.json), mounts it at /etc/weftplane-gate/policies,
   # and sets GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json.
   # Use a values file — --set mangles the JSON. Packs load at startup; a
@@ -157,7 +157,7 @@ gate:
     # NetworkPolicies match post-DNAT destinations (Calico/Canal Service :443
     # -> node :6443). Adds port 6443 to Gate's allowEgressCIDR ipBlock rule;
     # `[]` omits 6443 from that rule (rule remains). On post-DNAT CNIs,
-    # allowEgressCIDR must cover node/pod destination IPs. Gate chart 1.0.6
+    # allowEgressCIDR must cover node/pod destination IPs. Gate chart 1.0.7
     # default is [6443].
     apiserverPodPorts: [6443]
 
@@ -196,6 +196,19 @@ gateway:
     enabled: true
     gateCoreEgressNamespaces: [weftplane-system]
     studioIngressNamespaces: [weftplane-system]
+    # NetworkPolicies match post-DNAT destinations (Calico/Canal Service :443
+    # -> node :6443). Extra apiserver pod ports rendered when
+    # leaseKeys.secretName is set; `[]` omits the extra rule for CNIs that
+    # preserve port 443. Gateway chart default is [6443].
+    apiserverPodPorts: [6443]
+    # Post-DNAT apiserver node/pod destination CIDR(s) for the ports above
+    # (IPv4/IPv6, one ipBlock per CIDR, rendered only when leaseKeys.secretName
+    # is set). The umbrella explicitly opts into any destination
+    # ([0.0.0.0/0]) so post-DNAT CNIs work out of the box — pin to the
+    # cluster's node/pod CIDR(s) in production. When apiserverPodPorts is
+    # non-empty the gateway chart fails render if this list is empty;
+    # apiserverPodPorts: [] omits the rule.
+    apiserverPodCIDRs: [0.0.0.0/0]
 
 lens:
   enabled: true
@@ -307,8 +320,9 @@ operator:
     kagent: {enabled: false}
 
 studio:
-  # Vendored chart 1.0.2 (disabled by default). Studio 1.0.2 requires Core
-  # 1.0.9+ for `workspaceId` in /v1/whoami bindings.
+  # Vendored chart 1.0.3 (disabled by default), vendored verbatim from the
+  # released Studio chart (SemVer). Studio 1.0.3 requires Core 1.0.9+ for
+  # `workspaceId` in /v1/whoami bindings; this umbrella pins Core 1.0.10.
   enabled: false              # credential provisioning needs the first-run admin (see docs)
   fullnameOverride: weftplane-studio
   tls:
@@ -329,6 +343,8 @@ studio:
     databaseCIDR: 0.0.0.0/0
     probeCIDR: 10.244.0.0/16
     allowedPeerNamespaces: [weftplane-system]
+    # Extra namespaces where Core, Gateway, or Lens run (release namespace always included).
+    platformNamespaces: []
 
 # --- exposure
 ingress:
@@ -361,7 +377,7 @@ ingress:
     console: {annotations: {}}
     core: {annotations: {}}
     # The Registry API (weftplane-registry:8080) has no authentication in
-    # chart 1.0.2, so its Ingress is off by default: enabling it publishes an
+    # chart 1.0.3, so its Ingress is off by default: enabling it publishes an
     # anonymous push/pull endpoint. In-cluster components reach the ClusterIP
     # Service directly; enable this only when external agents must push/pull,
     # and restrict it with ingress.services.registry.annotations (e.g. an

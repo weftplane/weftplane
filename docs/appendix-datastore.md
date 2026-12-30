@@ -73,7 +73,7 @@ that:
 ### 2.2 Switch to an external database
 
 ```sh
-helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+helm install weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
   -n weftplane-system --create-namespace \
   --set postgresql.enabled=false \
   --set externalDatabase.enabled=true \
@@ -158,7 +158,7 @@ instances), creates the database if absent, and then applies:
 
 | Item | Created |
 |---|---|
-| Login roles | `wp_core`, `wp_gate`, `wp_gateway`, `wp_lens`, `wp_registry`, `wp_studio` (LOGIN; `wp_studio` also `CREATEROLE`) and `studio` (NOLOGIN) |
+| Login roles | `wp_core`, `wp_gate`, `wp_gateway`, `wp_lens`, `wp_registry`, `wp_studio` (LOGIN; `wp_studio` also `CREATEROLE`) and `studio`, `lens_writer`, `lens_reader` (NOLOGIN) |
 | Schemas (owner) | `iam` + `events` (`wp_core`), `gate` (`wp_gate`), `gateway` (`wp_gateway`), `lens` (`wp_lens`), `registry` (`wp_registry`), `studio` (`wp_studio`) |
 | Extensions | `citext` and `pg_trgm`, installed as the admin |
 | Grants | `CONNECT, CREATE` on the database; `USAGE, CREATE` on each component's own schema; `USAGE` on `studio` for the `studio` role |
@@ -337,8 +337,9 @@ spec:
 Postgres (uid 999) refuses to start on an unreadable data directory.
 
 When the umbrella's DB-bootstrap hook is enabled (the default), **do not**
-pre-create the `wp_*` roles: the hook creates them and aligns their
-passwords with the DSN Secrets. Pre-create the DSN Secrets with TLS DSNs
+pre-create the `wp_*` roles or the NOLOGIN `studio`/`lens_writer`/`lens_reader`
+roles: the hook creates them and aligns their passwords with the DSN Secrets.
+Pre-create the DSN Secrets with TLS DSNs
 (§2.3) and let the hook fill in the rest. Only when you disable
 `bootstrap.databaseBootstrap.enabled` — for example on a legacy per-component
 install — do you provision the roles yourself:
@@ -353,6 +354,9 @@ CREATE ROLE wp_gateway  LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
 CREATE ROLE wp_lens     LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
 CREATE ROLE wp_registry LOGIN PASSWORD '<strong-password>' IN ROLE wp_ddl;
 CREATE ROLE wp_studio   LOGIN CREATEROLE PASSWORD '<strong-password>' IN ROLE wp_ddl;
+CREATE ROLE studio NOLOGIN;
+CREATE ROLE lens_writer NOLOGIN;
+CREATE ROLE lens_reader NOLOGIN;
 GRANT CREATE ON DATABASE weftplane TO wp_core, wp_gate, wp_gateway, wp_lens, wp_registry, wp_studio;
 ```
 
@@ -453,5 +457,6 @@ spec:
 Point the Registry at it with `registry.backend.kind=distribution`,
 `registry.backend.url`, and `registry.backend.existingSecret=registry-backend`
 (§3). This backend is also the OCI source Gate resolves pulls from when you
-configure `gate.roots.ociBackend`. Artifact publishing is not implemented on
-v1.0.x (see the limitation in [Administration](administration.md)).
+configure `gate.roots.ociBackend`. Artifact publishing is supported through
+Core 1.0.10's publish orchestration or the aligned Studio/`wftctl` publish
+flow; see [Administration §7.6](administration.md#76-artifact-publishing).

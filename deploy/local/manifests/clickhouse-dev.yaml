@@ -3,7 +3,7 @@
 #
 # DEV ONLY: emptyDir storage (wiped on pod restart) and a visible dev-only
 # password. Persistent StatefulSets + real charts land post-GA
-# (docs/design-platform.md §11).
+# (docs/design/design-platform.md §7).
 apiVersion: apps/v1
 kind: Deployment
 metadata:

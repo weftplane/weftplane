@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot the Weftplane T0 local topology on kind (docs/design-platform.md §11).
+# Boot the Weftplane T0 local topology on kind (docs/design/design-platform.md §7).
 #
 # Dev-only interpretation of T0 for the initial skeleton: per-repo charts +
 # hermetic dev manifests instead of the umbrella chart (which installs

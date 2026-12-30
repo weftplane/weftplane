@@ -1,15 +1,22 @@
 # weftplane (umbrella chart)
 
+[![Chart](https://img.shields.io/badge/chart-1.2.5-blue)](Chart.yaml)
+[![Release](https://img.shields.io/github/v/release/weftplane/weftplane?label=release)](https://github.com/weftplane/weftplane/releases/tag/v1.2.5)
+[![License](https://img.shields.io/github/license/weftplane/weftplane)](https://github.com/weftplane/weftplane/blob/main/LICENSE)
+[![Kubernetes](https://img.shields.io/badge/kubernetes-1.33--1.35-blue)](https://github.com/weftplane/weftplane/blob/main/docs/compatibility.md)
+
 Umbrella Helm chart for the Weftplane platform. One command installs the whole
 stack — core, gate, gateway, lens, registry, console, fleet, operator, an
 embedded PostgreSQL datastore and an embedded OCI registry — with sane defaults.
-Every component can be disabled or overridden.
+Every component can be disabled or overridden. Supported Kubernetes versions:
+1.33–1.35 (N-2; 1.36/1.37 validated, not claimed) — see
+[Compatibility](https://github.com/weftplane/weftplane/blob/main/docs/compatibility.md).
 
 ## Install
 
 ```sh
 helm install weftplane oci://ghcr.io/weftplane/weftplane \
-  --version 1.2.4 -n weftplane-system --create-namespace
+  --version 1.2.5 -n weftplane-system --create-namespace
 ```
 
 Do not add `--wait` to a first install: workloads mount DSN Secrets created by
@@ -20,7 +27,7 @@ One umbrella release per cluster: the Gate and Operator
 ValidatingWebhookConfigurations are cluster-scoped with fixed names, so a
 second release in another namespace would collide on them.
 
-The matching CLI is `wftctl` 1.0.7, from the
+The matching CLI is `wftctl` 1.0.8, from the
 [weftplane-cli releases](https://github.com/weftplane/weftplane-cli/releases).
 
 The supported default namespace is `weftplane-system` (values that depend on
@@ -31,7 +38,9 @@ set `console.networkPolicy.coreNamespace`, `fleet.networkPolicy.coreNamespace`,
 `gate.gateServiceAccount`, `gateway.lens.ingestNamespace`,
 `gateway.postgres.networkNamespace`, `gateway.networkPolicy.gateCoreEgressNamespaces`,
 `gateway.networkPolicy.studioIngressNamespaces` and
-`studio.networkPolicy.allowedPeerNamespaces` to that namespace.
+`studio.networkPolicy.allowedPeerNamespaces` to that namespace. If Core,
+Gateway, or Lens run outside the release namespace, also list those namespaces
+in `studio.networkPolicy.platformNamespaces`.
 
 ## What is installed by default
 
@@ -73,8 +82,8 @@ Ingress is ON by default (no NodePorts). Default hosts are
 `<name>.<ingress.domain>` with `ingress.domain=weftplane.local`; override per
 host via `ingress.hosts.<name>`.
 
-`ingress.className` defaults to `nginx` (the most common controller, and the
-one the local dev cluster ships). Set it to your controller's class name, or to
+`ingress.className` defaults to `nginx` (the most common controller; the local
+dev cluster installs no ingress controller). Set it to your controller's class name, or to
 `""` to defer to the cluster's default IngressClass — that only works when the
 controller marks its IngressClass with `ingressclass.kubernetes.io/is-default-class:
 "true"`; ingress-nginx installed from the plain manifests does not, and ignores
@@ -89,8 +98,13 @@ class-less Ingresses. Controller presets are applied only when
   `target-type: ip`, `backend-protocol: HTTP` (HTTPS for gateway when
   `gateway.agentTls.secretName` is set, and always for Studio).
 - **istio / other**: supply `ingress.annotations` yourself. Studio requires TLS
-  to the pod: with nginx/ALB set `backend-protocol: HTTPS`; with istio add a
-  DestinationRule (documented, not defaulted).
+  to the pod, as does the Gateway agent listener when
+  `gateway.agentTls.secretName` is set: with nginx/ALB set
+  `backend-protocol: HTTPS`; with istio add a DestinationRule
+  (`trafficPolicy.tls.mode: SIMPLE`, with SNI/caCertificates as appropriate)
+  for the `weftplane-studio` Service (when Studio is enabled) and/or the
+  `weftplane-gateway` Service (when `gateway.agentTls.secretName` is set) —
+  documented, not rendered.
 
 `ingress.className: ""` uses the cluster default class. The registry Ingress
 is **off by default** because the Registry API is unauthenticated — enabling
@@ -139,7 +153,8 @@ Disable the embedded datastore and point the platform at a managed Postgres:
 ```
 
 The DB-bootstrap hook reads `externalDatabase.adminSecret` (keys
-`adminUsernameKey`/`adminPasswordKey`) to create the `wp_*` roles, schemas and
+`adminUsernameKey`/`adminPasswordKey`) to create the `wp_*` roles, the
+NOLOGIN roles (`studio`, `lens_writer`, `lens_reader`), schemas and
 DSN secrets idempotently. The admin role must be a superuser, or hold
 CREATEDB (the hook creates the database when absent) plus CREATEROLE (for the
 `wp_*` roles). Also point the Gateway at the external host,
@@ -183,25 +198,39 @@ to a Secret holding `ca.crt` and `ca.key`.
 
 ## Post-DNAT apiserver egress
 
-Gate chart 1.0.6 and Operator/Fleet charts 1.0.4+ ship
+Gate chart 1.0.7, Operator/Fleet charts 1.0.5+, and the Gateway chart ship
 `networkPolicy.apiserverPodPorts` with default `[6443]` for Calico/Canal
-post-DNAT CNIs (Service `:443` DNATs to node `:6443`). The umbrella sets
-explicit `[6443]` defaults at `gate.networkPolicy.apiserverPodPorts`,
-`operator.networkPolicy.apiserverPodPorts`, and
-`fleet.networkPolicy.apiserverPodPorts`. Set `[]` on CNIs that preserve
-destination port 443. On post-DNAT CNIs, Gate and operator
-`networkPolicy.allowEgressCIDR` must cover node/pod destination IPs, not just
-the Service VIP (Gate's `apiserverPodPorts` adds port 6443 to that existing
-rule; operator's per-port rule targets `allowEgressCIDR`). Fleet's extra port
-rule allows `0.0.0.0/0` TCP.
+post-DNAT CNIs (Service `:443` DNATs to node `:6443`); the Gateway rule renders
+when `leaseKeys.secretName` is set and pins destinations with
+`gateway.networkPolicy.apiserverPodCIDRs` (one `ipBlock` per CIDR, IPv4 or
+IPv6). The umbrella sets explicit `[6443]` defaults at
+`gate.networkPolicy.apiserverPodPorts`,
+`operator.networkPolicy.apiserverPodPorts`,
+`fleet.networkPolicy.apiserverPodPorts`, and
+`gateway.networkPolicy.apiserverPodPorts`, plus
+`gateway.networkPolicy.apiserverPodCIDRs: [0.0.0.0/0]` as an explicit
+any-destination opt-in so post-DNAT CNIs work out of the box — pin both
+Gateway lists to the cluster's node/pod CIDR(s) in production. When
+`apiserverPodPorts` is non-empty the Gateway chart fails render if
+`apiserverPodCIDRs` is empty; set `apiserverPodPorts: []` on CNIs that
+preserve destination port 443 to omit the rule. Gate and Operator/Fleet keep
+their existing `apiserverPodPorts` behavior: on post-DNAT CNIs, Gate and
+operator `networkPolicy.allowEgressCIDR` must cover node/pod destination IPs,
+not just the Service VIP (Gate's `apiserverPodPorts` adds port 6443 to that
+existing rule; operator's per-port rule targets `allowEgressCIDR`), and
+Fleet's extra port rule allows `0.0.0.0/0` TCP.
 
 ## Vendored dependency
 
-`weftplane-studio` chart 1.0.2 is published to GHCR
-(`oci://ghcr.io/weftplane/weftplane-studio`), and the umbrella vendors the
-chart from tag v1.0.2 verbatim under `charts/weftplane-studio`. Both the
-vendored copy and the published chart 1.0.2 use `appVersion: 1.0.2` and
-default to Studio image `v1.0.2`. Studio 1.0.2 requires Core 1.0.9+.
+`weftplane-studio` chart 1.0.3 is published to GHCR
+(`oci://ghcr.io/weftplane/weftplane-studio`). Under `charts/weftplane-studio`
+the umbrella vendors chart 1.0.3 verbatim (identical to the published chart):
+it carries NetworkPolicy `platformNamespaces`, sandbox TCP 8080 egress,
+`config.rateLimitRunStarts`/`rateLimitWrites`/`rateLimitReads`,
+`config.retentionDays`, the `weftplane.io/studio` pod label, and the removal of
+`executor.evalModel` (eval sessions invoke the candidate's in-sandbox
+endpoint). Both use `appVersion: 1.0.3` and default to Studio image `v1.0.3`.
+Studio 1.0.3 requires Core 1.0.9+ (`workspaceId` in `/v1/whoami` bindings).
 CI/release run `helm dependency build chart/weftplane` before lint/package,
 which pulls the eight OCI dependencies and uses the vendored studio chart
 as-is.

@@ -105,7 +105,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   ```sh
   kubectl -n weftplane-system get job weftplane-gate-vwc-cabundle
   kubectl -n weftplane-system logs job/weftplane-gate-vwc-cabundle
-  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.4 \
+  helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
     -n weftplane-system --reuse-values
   ```
 
@@ -252,7 +252,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   post-install hook Job whose pinned kubectl image has no shell — the Job
   can never start, Helm's hook deadline expires, and the release is marked
   failed (cosmetic: every other resource is deployed and healthy).
-- **Fix:** upgrade to chart **1.0.2** (the umbrella ships it). The webhook
+- **Fix:** upgrade to chart **1.0.2** or later (the current umbrella ships
+  **1.0.5**). The webhook
   configuration ships as a regular chart resource — `helm install` alone
   yields working admission, no post-install step, and the release goes
   `deployed`. The stale `failed` status clears on the next `helm upgrade`.
@@ -271,8 +272,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   the hook that would remove it is the one that cannot run.
 - **Fix:** uninstall with hooks disabled, then remove the VWC by hand —
   a leftover pathless VWC with `failurePolicy: Fail` rejects **every**
-  `agents.weftplane.io` create/update cluster-wide and collides with
-  chart 1.0.2's own VWC (`resource already exists`):
+  `agents.weftplane.io` create/update cluster-wide and collides with the
+  chart's own VWC (`resource already exists`, introduced in 1.0.2):
 
   ```sh
   helm uninstall operator -n weftplane-system --no-hooks
@@ -301,7 +302,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 - **Cause:** a ValidatingWebhookConfiguration whose single entry has no
   per-resource path (operator chart 1.0.1's applied-by-hand manifest), or
   none at all, fronting the group with `failurePolicy: Fail`.
-- **Fix:** chart 1.0.2 ships one rule per served CRD path — eight of the
+- **Fix:** chart 1.0.2+ ships one rule per served CRD path — eight of the
   nine `agents.weftplane.io` resources; `sandboxruns` is intentionally
   not webhook-gated (no validator is registered for it, and a rule
   targeting an unserved path would reject every `sandboxrun` write under
@@ -316,12 +317,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** kubelet: `failed to fetch anonymous token … 401 Unauthorized`.
 - **Cause:** the image tag does not exist publicly. Charts and images live
-  in **different tag spaces** — bare `1.0.9` is the chart tag, the image
-  tag is `v1.0.9`. Two special cases: the Console **image** package is
-  bare `console` (`ghcr.io/weftplane/console:v1.0.8`), and the Studio image
+  in **different tag spaces** — bare `1.0.10` is the chart tag, the image
+  tag is `v1.0.10`. Two special cases: the Console **image** package is
+  bare `console` (`ghcr.io/weftplane/console:v1.0.9`), and the Studio image
   tag follows the chart's `appVersion` — both the umbrella-vendored chart
-  1.0.2 and the published chart 1.0.2 use `appVersion: 1.0.2` and
-  `weftplane-studio:v1.0.2`.
+  1.0.3 and the published chart 1.0.3 use `appVersion: 1.0.3` and
+  `weftplane-studio:v1.0.3`.
 - **Fix:** probe the package anonymously, then pin a tag that exists:
 
   ```sh
@@ -361,7 +362,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 | Gateway render fails | `gate.clientCertSecret`/`gate.caSecret` missing while `gate.url` is set; `postgres.credentialsSecret` missing while `postgres.host` is set; `leaseKeys.secretName` without `clusterName` |
 | Lens render fails | Neither `database.url` nor `database.urlSecret`; `queryTokens`/`cursorKey` inconsistent |
 | Core render fails | `database.existingSecret` unset |
-| Studio render fails | `studio.enabled=true` without `tls.existingSecret`/`core.url`; executor enabled without `evalModel` and `replicaCount: 1` |
+| Studio render fails | `studio.enabled=true` without `tls.existingSecret`/`core.url`; executor enabled with `replicaCount != 1` (executor also requires `core.url`, the principal Secret, and `gateway.url`; there is no eval-model setting) |
 
 ## 2. Bootstrap tokens and auth
 
@@ -597,7 +598,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
      so Gate never evaluates and `PolicyCompliant` is never stamped.
      Check `kubectl get validatingwebhookconfigurations
      weftplane-gate-policy.weftplane.io` — absent means upgrade the gate
-     chart to 1.0.5.
+     chart to 1.0.7.
   2. Gate's condition-writer has **no binding**. The umbrella default
      (`conditionWriter.clusterScoped=false`, `namespaces=[]`) renders
      the ClusterRole but binds it nowhere, so Gate can never stamp until
@@ -618,7 +619,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     weftplane-gate-policy.weftplane.io -o yaml` — present, with
     `failurePolicy: Fail` and a non-empty `clientConfig.caBundle`
     (`kubectl get … -o jsonpath='{.webhooks[0].clientConfig.caBundle}' |
-    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.5 (1.0.3
+    wc -c` > 0). Absent => gate chart <= 1.0.2; upgrade to 1.0.7 (1.0.3
     first ships the VWC; 1.0.4 adds `sideEffects: NoneOnDryRun`).
   - **Core enforcement-presence probe:** it **always** lists the
     ValidatingWebhookConfigurations and requires one with
@@ -667,11 +668,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
     diagnostic; `-i` because the local backend is plain HTTP; the host
     carries no scheme) and the signature verifies (`cosign verify --key
     cosign.pub --allow-insecure-registry <ref>@<digest>`).
-  - **Publish record (v1.0.x):** if the release is `PolicyBlocked`,
-    check whether its digest has a Registry publish record. On v1.0.x
-    there is no supported way to create one (see the publish limitation
-    in [Administration](administration.md)), so parking is fail-closed by
-    design — not a misconfiguration.
+  - **Publish record (Core 1.0.10):** if the release is `PolicyBlocked`,
+    check whether its digest has a Registry publish record. Publish through
+    Core's publish orchestration or the aligned Studio/`wftctl` publish
+    flow; without a publish record the release is denied by the baseline
+    by design, not because of a misconfiguration. See
+    [Administration §7.6](administration.md#76-artifact-publishing).
 
 ### A create/update is denied by the Gate webhook
 
@@ -683,8 +685,8 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   (unmapped Kubernetes principal; see the entry below) or
   `gate.baseline.default-deny` (no matching policy; see the entry
   below). Artifact-bearing releases whose digest has no Registry publish
-  record are expected to be denied on v1.0.x (the publish limitation,
-  [Administration](administration.md)). A fresh install
+  record are denied by the baseline by design
+  ([Administration §7.6](administration.md#76-artifact-publishing)). A fresh install
   with `registry.url` unset denies every artifact-bearing write
   (pinless-inline definitions are exempt from the digest/publish baseline
   but still need an allow pack). A Gate outage with `failurePolicy: Fail`
@@ -692,8 +694,9 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   TLS failure) is a deny, not a pass.
 - **Fix:** read the rule name in the message. For `identity-mapped` or
   `default-deny`, see the dedicated entries below; for a missing publish
-  record, use a pinless-inline definition until publish orchestration
-  ships; for an unset `registry.url`, point it at the Registry. If Gate
+  record, publish through Core's publish orchestration or the aligned
+  Studio/`wftctl` flow (or use a pinless-inline definition); for an unset
+  `registry.url`, point it at the Registry. If Gate
   is down, restore it. If you wire admission out-of-band deliberately,
   install the gate chart with `webhook.enabled=false`. While Core's
   enforcement-presence probe fails, Core's own AgentRelease-creating API
@@ -786,12 +789,12 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   cert against system roots and reports absent (`curl` rc=60 while
   `curl -k` → 200 is diagnostic evidence only). With `CORE_GATE_URL`
   empty the reachability leg is a TCP dial to the Service endpoint.
-- **Fix:** the umbrella ships Core **1.0.9** and stages
+- **Fix:** the umbrella ships Core **1.0.10** and stages
   `CORE_GATE_CA` in `core-spoke-clients` via the secret-bootstrap hook;
   verify the Secret carries `CORE_GATE_CA` and that Core was rolled after
   any manual change (a Secret change needs a Core pod restart), and check
   the VWC in both modes. On a hand-staged install, upgrade Core to
-  **1.0.9** (chart and image; 1.0.4 fixes the PEM-body trust but not the
+  **1.0.10** (chart and image; 1.0.4 fixes the PEM-body trust but not the
   mounted-path shape). The probe runs at startup and every 5 minutes —
   restart the Core pod or wait after the upgrade.
 
@@ -872,21 +875,25 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   class, add the needed timeout/body-size annotations under
   `ingress.annotations` / `ingress.services.<component>.annotations`.
 
-### Studio returns 502 through the Ingress — HTTPS backend
+### Studio or TLS-enabled Gateway returns 502 through the Ingress — HTTPS backend
 
-- **Symptom:** the Studio Ingress 502s while the Studio pod is healthy;
-  the controller log shows it tried plain HTTP to port 9447.
-- **Cause:** the Studio serves **HTTPS on 9447**, and the chart does not
+- **Symptom:** the Studio Ingress or a TLS-enabled Gateway Ingress 502s while
+  the pod is healthy; the controller log shows it tried plain HTTP to port
+  9447 or 8443.
+- **Cause:** Studio serves **HTTPS on 9447**, and Gateway serves **HTTPS on
+  8443** when `gateway.agentTls.secretName` is set; the chart does not
   hardcode a controller. With nginx/ALB the preset sets
   `backend-protocol: HTTPS`; with **istio** you must add a DestinationRule
-  (`trafficPolicy` `tls` mode `SIMPLE`) for the Studio Service; with an
-  unidentifiable cluster-default class, set the backend-protocol
+  (`trafficPolicy` `tls` mode `SIMPLE`, with SNI/caCertificates as
+  appropriate) for the Studio Service and/or `weftplane-gateway` Service; with
+  an unidentifiable cluster-default class, set the backend-protocol
   annotation yourself.
 - **Fix:** use `ingress.className: nginx` or `alb` (presets applied), or
-  add the annotation under `ingress.services.studio.annotations`
-  (e.g. `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`). Do not
-  switch Studio to plain HTTP — the process refuses to serve without TLS
-  in-cluster.
+  add the annotation under `ingress.services.studio.annotations` or
+  `ingress.services.gateway.annotations` (e.g.
+  `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`). Do not switch Studio
+  to plain HTTP — the process refuses to serve without TLS in-cluster — and
+  keep `agentTls` enabled when the Gateway agent listener must serve HTTPS.
 
 ### `helm upgrade` fails with a `.spec.type` field-manager conflict
 
@@ -937,16 +944,23 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   leader-election and watch calls hang: NetworkPolicies match **post-DNAT**
   destinations, so a `443` rule never matches.
 - **Fix:** allow the apiserver **pod port** (6443 on such CNIs):
-  - Gate, Operator, and Fleet charts ship `networkPolicy.apiserverPodPorts:
-    [6443]` natively (Gate 1.0.6; Operator/Fleet 1.0.4+; umbrella 1.2.4
-    defaults all three); set `[]` on CNIs that preserve port 443.
+  - Gate, Operator, Fleet, and Gateway support `networkPolicy.apiserverPodPorts:
+    [6443]` (Gate 1.0.7; Operator/Fleet 1.0.5+; Gateway renders the rule when
+    `leaseKeys.secretName` is set and pins destinations with
+    `networkPolicy.apiserverPodCIDRs` — the umbrella sets `[0.0.0.0/0]` as an
+    explicit any-destination opt-in, so pin both Gateway lists to the
+    cluster's node/pod CIDR(s) in production; the chart fails render if ports
+    are non-empty and CIDRs empty). Set `apiserverPodPorts: []` on CNIs that
+    preserve port 443 to omit the rule.
   - Agent: `--set networkPolicy.apiserverPort=6443` (or let `autoDetect`
     derive 6443 from node InternalIP CIDRs; explicit CIDRs default to 443).
-  - On post-DNAT CNIs Gate and Operator `networkPolicy.allowEgressCIDR`
+  - Gate and Operator/Fleet keep their existing `apiserverPodPorts` behavior:
+    on post-DNAT CNIs Gate and Operator `networkPolicy.allowEgressCIDR`
     must cover node/pod destination IPs (Gate's `apiserverPodPorts` adds 6443
-    to that existing rule); Fleet's extra port rule allows `0.0.0.0/0` TCP.
+    to that existing rule), and Fleet's extra port rule allows `0.0.0.0/0`
+    TCP; the Gateway rule allows only its `apiserverPodCIDRs` destinations.
   - Manual additive egress policies are no longer needed and can be removed
-    after upgrading to umbrella 1.2.4.
+    after upgrading to umbrella 1.2.5.
 
 ### Agent cannot reach the hub
 
@@ -1087,7 +1101,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
 
 - **Symptom:** the cluster list route does not exist.
 - **Cause:** Core < 1.0.3 had no list route.
-- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.9) — the route
+- **Fix:** upgrade Core to 1.0.3+ (the umbrella ships 1.0.10) — the route
   returns `[{"id","name","status","lastSeen"}]`. On older cores, verify
   the agent via the `iam.clusters` row (`status=connected`, fresh
   `last_seen_at`) and clean Fleet relay logs.
@@ -1176,7 +1190,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   and takes the UUID from the Core `/v1/whoami` binding `workspaceId`. Core
   older than v1.0.9 omits `workspaceId`, so the SPA falls back to the
   workspace display name, which the route guard rejects.
-- **Fix:** upgrade Core to 1.0.9+ (umbrella 1.2.4 ships it) and verify the
+- **Fix:** upgrade Core to 1.0.9+ (umbrella 1.2.5 ships Core 1.0.10) and verify the
   bindings carry `workspaceId`; the server-side legacy display-name authz
   fallback remains, but composition routes still require UUID paths.
 

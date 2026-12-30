@@ -1,11 +1,53 @@
 site_name: Weftplane
 site_description: Kubernetes-native AI agent infrastructure — the control fabric for discovering, composing, deploying, governing, and operating agents.
 site_url: https://weftplane.github.io/weftplane/
+repo_url: https://github.com/weftplane/weftplane
+repo_name: weftplane/weftplane
+edit_uri: edit/main/docs/
+copyright: Apache-2.0 © Weftplane contributors
+
+theme:
+  name: material
+  logo: assets/logo.svg
+  favicon: assets/favicon.svg
+  language: en
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+    - toc.follow
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/weftplane
+      name: Weftplane on GitHub
+
+extra_css:
+  - stylesheets/extra.css
 
 nav:
   - Home: index.md
   - Quickstart: quickstart.md
   - Installation: installation.md
+  - Compatibility: compatibility.md
   - Identity & SSO: identity.md
   - Configuration: configuration.md
   - Administration: administration.md
@@ -16,6 +58,13 @@ nav:
       - Platform design record: design/design-platform.md
 
 markdown_extensions:
-  - toc
+  - toc:
+      permalink: true
   - tables
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
   - pymdownx.superfences

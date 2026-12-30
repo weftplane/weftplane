@@ -1,30 +1,30 @@
 dependencies:
 - name: weftplane-core
   repository: oci://ghcr.io/weftplane
-  version: 1.0.9
+  version: 1.0.10
 - name: weftplane-gate
   repository: oci://ghcr.io/weftplane
-  version: 1.0.6
+  version: 1.0.7
 - name: weftplane-gateway
   repository: oci://ghcr.io/weftplane
-  version: 1.0.1
+  version: 1.0.2
 - name: weftplane-lens
   repository: oci://ghcr.io/weftplane
-  version: 1.0.1
+  version: 1.0.2
 - name: weftplane-registry
   repository: oci://ghcr.io/weftplane
-  version: 1.0.2
+  version: 1.0.3
 - name: weftplane-console
   repository: oci://ghcr.io/weftplane
-  version: 1.0.8
+  version: 1.0.9
 - name: weftplane-fleet
   repository: oci://ghcr.io/weftplane
-  version: 1.0.4
+  version: 1.0.5
 - name: weftplane-operator
   repository: oci://ghcr.io/weftplane
-  version: 1.0.4
+  version: 1.0.5
 - name: weftplane-studio
   repository: ""
-  version: 1.0.2
-digest: sha256:9c82bb5d24eaae584ea75834d7f54f508fda194b8ed1f2ba8c8916c475a1b9c9
-generated: "2026-12-27T01:41:37.756477+04:00"
+  version: 1.0.3
+digest: sha256:7c56a91583e3332369da28c020b6e84b8a15a30dbce3978176459e3cb7ea75bf
+generated: "2026-12-30T22:29:26.239483+04:00"

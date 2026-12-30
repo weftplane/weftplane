@@ -6,8 +6,9 @@ name: release
 # dependencies plus the vendored Studio chart, embedded Postgres and OCI
 # registry, and idempotent secret/DB bootstrap hooks. `helm dependency build`
 # vendors the OCI subcharts into chart/weftplane/charts/ before packaging.
-# Phase 6 hardening (deliberately absent): cosign chart signing attaches
-# here per the platform supply-chain plan.
+# Phase 6 hardening (deliberately absent): cosign image/chart signing and
+# SBOM attestation attach here per the platform supply-chain plan; neither is
+# implemented in v1.2.5, so install-source verification is not available.
 on:
   push:
     tags: ["v*"]
