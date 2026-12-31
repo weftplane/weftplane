@@ -1,0 +1,916 @@
+name: component-release
+
+# Reusable release workflow shared by the Weftplane component repositories.
+# Callers are thin shims triggered on v* tags and pass their image and chart
+# declarations as JSON. Supply chain per image: keyless cosign signature, SPDX
+# JSON SBOM attestation, SLSA-lite provenance attestation, verified in-workflow
+# (verification runs after push/sign: a reusable_ref mismatch fails the run and
+# release creation but leaves already-pushed signed artifacts in GHCR). Charts
+# are published to GHCR as OCI artifacts and keyless cosign-signed; a GitHub
+# release is created with the chart packages attached. When images are
+# declared, every chart entry must set digest_image naming an images[] entry;
+# build-push stages the image digest as a per-image artifact, collect-digests
+# re-reads all artifacts into a job output, and publish-chart binds the digest
+# to that output, injects it into the chart top-level image.digest, and verifies
+# the effective image.digest and image.repository with Helm before
+# lint/render/package. Umbrella (images: []) is exempt and skips injection.
+# Callers SHA-pin this workflow and pass reusable_ref matching the uses: ref
+# (full 40-hex commit SHA) for the cosign reusable-workflow identity fallback.
+# Action SHAs match those pinned in the component workflows.
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: 'JSON array of image entries {name, repository, context, dockerfile, target, platforms, latest, short_sha_tag, modules_token}; names must be unique'
+        required: false
+        type: string
+        default: "[]"
+      charts:
+        description: 'JSON array of chart entries {path, name, deps, lint_args, template_args, digest_image}; digest_image must be "" only when images is empty; when images are non-empty every chart must set digest_image to an entry in images, whose digest and repository are injected and verified in top-level image.digest/image.repository before lint/render/package'
+        required: false
+        type: string
+        default: "[]"
+      create_release:
+        description: Create a GitHub release with the published chart packages attached
+        required: false
+        type: boolean
+        default: true
+      reusable_ref:
+        description: 'Git ref of this reusable workflow as resolved by callers: refs/tags/release-actions-v1 for tag pins, or the full 40-hex commit SHA for SHA pins (exactly the suffix after @ in the caller uses: line); used for the cosign reusable-workflow identity fallback'
+        required: false
+        type: string
+        default: refs/tags/release-actions-v1
+    secrets:
+      WEFTPLANE_MODULES_TOKEN:
+        description: Read token for private Go modules (core image build)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci-gate:
+    name: Verify CI passed for the tagged commit
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require a successful ci.yml push run on main for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="${GITHUB_SHA}"
+          deadline=$(( $(date +%s) + 2700 ))
+          while true; do
+            resp="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&branch=main&per_page=1" 2>/dev/null || true)"
+            status=""
+            if [ -n "$resp" ]; then
+              status="$(printf '%s' "$resp" | jq -r '.workflow_runs[0].status // ""')"
+            fi
+            if [ -n "$status" ]; then
+              conclusion="$(printf '%s' "$resp" | jq -r '.workflow_runs[0].conclusion // ""')"
+              url="$(printf '%s' "$resp" | jq -r '.workflow_runs[0].html_url // ""')"
+              if [ "$status" = "completed" ]; then
+                if [ "$conclusion" = "success" ]; then
+                  echo "CI gate OK: ci.yml succeeded for ${sha} (${url})"
+                  exit 0
+                fi
+                echo "::error::ci.yml on tagged commit ${sha} concluded '${conclusion}' (${url}); refusing to release"
+                exit 1
+              fi
+              echo "Waiting for ci.yml on ${sha}: status=${status} (${url})"
+            else
+              echo "Waiting for a ci.yml push run on main for ${sha}..."
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::timed out waiting for a successful ci.yml run on ${sha}; tag only a commit whose main CI is green"
+              exit 1
+            fi
+            sleep 30
+          done
+
+  tag-guard:
+    name: Verify release tag and chart versions
+    needs: ci-gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Guard tag against chart versions
+        shell: bash
+        env:
+          CHARTS_JSON: ${{ inputs.charts }}
+          IMAGES_JSON: ${{ inputs.images }}
+          REUSABLE_REF: ${{ inputs.reusable_ref }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          semver_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          case "$tag" in
+            v*) ver="${tag#v}" ;;
+            *)
+              echo "::error::Release tag '${tag}' must have the form vX.Y.Z"
+              exit 1
+              ;;
+          esac
+          if ! printf '%s\n' "$ver" | grep -Eq "$semver_re"; then
+            echo "::error::Release tag '${tag}' is not a v-prefixed SemVer version"
+            exit 1
+          fi
+          if [[ ! "${REUSABLE_REF}" =~ ^(refs/tags/[A-Za-z0-9._-]+|[0-9a-f]{40})$ ]]; then
+            echo "::error::reusable_ref '${REUSABLE_REF}' must be refs/tags/<name> or a full 40-hex commit SHA"
+            exit 1
+          fi
+
+          if ! printf '%s' "$IMAGES_JSON" | jq -e '
+            type == "array" and
+            ((map(.name) | length) == (map(.name) | unique | length)) and
+            all(.[];
+              type == "object" and
+              (.name | type == "string" and test("^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$") and (contains("..") | not)) and
+              (.repository | type == "string" and test("^ghcr\\.io/weftplane/[a-z0-9][a-z0-9._-]*$") and (contains("..") | not)) and
+              ((.context // "") | type == "string") and
+              ((.dockerfile // "") | type == "string") and
+              ((.target // "") | type == "string") and
+              ((.platforms // "") | type == "string") and
+              ((.short_sha_tag // false) | type == "boolean") and
+              ((.latest // true) | type == "boolean")
+            )
+          ' >/dev/null 2>&1; then
+            echo "::error::images input must be a JSON array of {name, repository, ...} objects with allowlisted name/repository and unique names"
+            exit 1
+          fi
+          if ! printf '%s' "$CHARTS_JSON" | jq -e --argjson images "$IMAGES_JSON" '
+            type == "array" and
+            all(.[];
+              type == "object" and
+              (.path | type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._/-]*$") and (split("/") | index("..") | not) and (contains("//") | not) and (endswith("/") | not)) and
+              (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$") and (contains("..") | not)) and
+              ((.deps // false) | type == "boolean") and
+              ((.lint_args // "") | type == "string") and
+              ((.template_args // "") | type == "string") and
+              ((if .digest_image == null then "" else .digest_image end) as $d |
+                ($d | type == "string") and
+                ($d == "" or ($d | test("^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$") and (contains("..") | not))) and
+                (if ($images | length) > 0 then
+                   ($d != "" and ([$images[].name] | index($d)) != null)
+                 else
+                   ($d == "")
+                 end))
+            )
+          ' >/dev/null 2>&1; then
+            echo "::error::charts input must be a JSON array of {path, name, deps, lint_args, template_args, digest_image} with allowlisted relative path/name; when images are declared every chart must set digest_image to an entry in images (image-less callers may omit it)"
+            exit 1
+          fi
+
+          chart_count="$(printf '%s' "$CHARTS_JSON" | jq 'length')"
+          image_count="$(printf '%s' "$IMAGES_JSON" | jq 'length')"
+          if [ "$chart_count" -eq 0 ] && [ "$image_count" -eq 0 ]; then
+            echo "::error::No charts or images declared in release inputs"
+            exit 1
+          fi
+          if [ "$chart_count" -eq 0 ]; then
+            echo "Tag guard OK: ${tag} (image-only release)"
+            exit 0
+          fi
+
+          # Caller-controlled Helm flags run in publish-chart with id-token and
+          # packages: write. Reject flags that can execute code or read external
+          # state; other flags remain a trusted-caller residual.
+          reject_dangerous_helm_flags() {
+            local args="$1" label="$2" flag tok
+            set -f
+            # shellcheck disable=SC2086
+            for tok in $args; do
+              for flag in --post-renderer --post-renderer-args --kubeconfig --kube-apiserver --kube-context --kube-token --kube-ca-file --kube-as-user --kube-as-group --registry-config --repository-cache --repository-config --ca-file --cert-file --key-file --insecure-skip-tls-verify; do
+                if [ "$tok" = "$flag" ] || [[ "$tok" == "$flag="* ]]; then
+                  echo "::error::${label} uses forbidden Helm flag ${flag}"
+                  set +f
+                  return 1
+                fi
+              done
+            done
+            set +f
+            return 0
+          }
+
+          failed=0
+          while IFS= read -r chart; do
+            [ -n "$chart" ] || continue
+            path="$(printf '%s' "$chart" | jq -r '.path')"
+            name="$(printf '%s' "$chart" | jq -r '.name')"
+            deps="$(printf '%s' "$chart" | jq -r '.deps // false')"
+            lint_args="$(printf '%s' "$chart" | jq -r '.lint_args // ""')"
+            template_args="$(printf '%s' "$chart" | jq -r '.template_args // ""')"
+            if ! reject_dangerous_helm_flags "$lint_args" "${name} lint_args" || ! reject_dangerous_helm_flags "$template_args" "${name} template_args"; then
+              failed=1
+              continue
+            fi
+            chart_yaml="${path}/Chart.yaml"
+            if [ ! -f "$chart_yaml" ]; then
+              echo "::error::Chart.yaml not found at ${chart_yaml}"
+              failed=1
+              continue
+            fi
+            found_name="$(awk '
+              /^name:[[:space:]]*/ {
+                sub(/^name:[[:space:]]*/, ""); gsub(/["\047]/, ""); sub(/[[:space:]]+$/, ""); print; exit
+              }' "$chart_yaml")"
+            found_version="$(awk '
+              /^version:[[:space:]]*/ {
+                sub(/^version:[[:space:]]*/, ""); gsub(/["\047]/, ""); sub(/[[:space:]]+$/, ""); print; exit
+              }' "$chart_yaml")"
+            if [ "$found_name" != "$name" ]; then
+              echo "::error::${chart_yaml}: chart name '${found_name}' does not match declared '${name}'"
+              failed=1
+            fi
+            if [ -z "$found_version" ]; then
+              echo "::error::${chart_yaml}: no top-level version found"
+              failed=1
+            elif [ "$found_version" != "$ver" ]; then
+              echo "::error::Tag '${tag}' (version '${ver}') does not match ${chart_yaml} version '${found_version}'"
+              failed=1
+            fi
+            if [ "$deps" = "true" ]; then
+              lock="${path}/Chart.lock"
+              if [ ! -f "$lock" ]; then
+                echo "::error::${lock} is required when dependencies are built (deps: true)"
+                failed=1
+                continue
+              fi
+              declared="$(awk '
+                /^dependencies:/ { in_deps=1; next }
+                in_deps && /^[^[:space:]#]/ { in_deps=0 }
+                in_deps && /^[[:space:]]*-[[:space:]]*name:/ {
+                  if (name != "") print name "=" depver
+                  sub(/^[[:space:]]*-[[:space:]]*name:[[:space:]]*/, "")
+                  gsub(/["\047]/, ""); sub(/[[:space:]]+$/, "")
+                  name=$0; depver=""; next
+                }
+                in_deps && /^[[:space:]]+version:/ {
+                  sub(/^[[:space:]]+version:[[:space:]]*/, "")
+                  gsub(/["\047]/, ""); sub(/[[:space:]]+$/, "")
+                  depver=$0
+                }
+                END { if (name != "") print name "=" depver }
+              ' "$chart_yaml" | sort)"
+              locked="$(awk '
+                /^- name:/ {
+                  if (name != "") print name "=" depver
+                  sub(/^- name:[[:space:]]*/, "")
+                  gsub(/["\047]/, ""); sub(/[[:space:]]+$/, "")
+                  name=$0; depver=""; next
+                }
+                /^[[:space:]]+version:/ {
+                  sub(/^[[:space:]]+version:[[:space:]]*/, "")
+                  gsub(/["\047]/, ""); sub(/[[:space:]]+$/, "")
+                  depver=$0
+                }
+                END { if (name != "") print name "=" depver }
+              ' "$lock" | sort)"
+              if [ "$declared" != "$locked" ]; then
+                echo "::error::${lock} is out of sync with ${chart_yaml} dependencies"
+                diff <(printf '%s\n' "$declared") <(printf '%s\n' "$locked") || true
+                failed=1
+              fi
+            fi
+          done < <(printf '%s' "$CHARTS_JSON" | jq -c '.[]')
+
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::Tag guard failed for ${tag}"
+            exit 1
+          fi
+          echo "Tag guard OK: ${tag} matches ${chart_count} chart(s)"
+
+  build-push:
+    name: Build and push ${{ matrix.images.name }}
+    needs: tag-guard
+    if: ${{ inputs.images != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # keyless cosign OIDC (Fulcio/Rekor)
+    strategy:
+      fail-fast: false
+      matrix:
+        images: ${{ fromJSON(inputs.images) }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Compute image tags
+        id: tags
+        env:
+          REPO: ${{ matrix.images.repository }}
+          SHORT_SHA_TAG: ${{ matrix.images.short_sha_tag }}
+          LATEST: ${{ matrix.images.latest }}
+        run: |
+          set -euo pipefail
+          # Bare-semver tags belong to the OCI chart (same-name GHCR package
+          # shares one tag namespace): images push v-tags, plus optional
+          # short-SHA and latest tags.
+          tags="${REPO}:${GITHUB_REF_NAME}"
+          if [ "${SHORT_SHA_TAG}" = "true" ]; then
+            tags="${tags}"$'\n'"${REPO}:${GITHUB_SHA::7}"
+          fi
+          if [ "${LATEST}" != "false" ]; then
+            tags="${tags}"$'\n'"${REPO}:latest"
+          fi
+          {
+            echo "tags<<EOF"
+            echo "${tags}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.images.context || '.' }}
+          file: ${{ matrix.images.dockerfile || 'Dockerfile' }}
+          target: ${{ matrix.images.target || '' }}
+          platforms: ${{ matrix.images.platforms || 'linux/amd64,linux/arm64' }}
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          # core fetches private Go modules; the token is consumed as a build
+          # secret (never a layer or provenance field).
+          secrets: ${{ matrix.images.modules_token == true && format('modules_token={0}', secrets.WEFTPLANE_MODULES_TOKEN) || '' }}
+
+      - name: Validate built image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::build-push produced no valid sha256 digest (got '${DIGEST}')"
+            exit 1
+          fi
+
+      - name: Stage image digest for chart injection
+        env:
+          IMAGE_NAME: ${{ matrix.images.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Non-hidden directory: upload-artifact skips hidden files by default.
+          mkdir -p "release-digests/${IMAGE_NAME}"
+          printf '%s\n' "${DIGEST}" > "release-digests/${IMAGE_NAME}/digest.txt"
+
+      - name: Upload image digest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.images.name }}
+          path: release-digests/${{ matrix.images.name }}/digest.txt
+          if-no-files-found: error
+          overwrite: true # re-runs of the same job replace the artifact instead of failing
+          retention-days: 7
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign image digest (cosign keyless)
+        env:
+          IMAGE: ${{ matrix.images.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Generate image SBOM (SPDX JSON)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ matrix.images.repository }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Attest SBOM (cosign)
+        env:
+          IMAGE: ${{ matrix.images.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign attest --yes --type spdxjson --predicate sbom.spdx.json "${IMAGE}@${DIGEST}"
+
+      - name: Generate SLSA-lite provenance
+        env:
+          IMAGE: ${{ matrix.images.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          REUSABLE_REF: ${{ inputs.reusable_ref }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${IMAGE}" =~ ^ghcr\.io/weftplane/[a-z0-9][a-z0-9._-]*$ ]] || [[ "${IMAGE}" == *..* ]]; then
+            echo "::error::invalid image repository '${IMAGE}'"
+            exit 1
+          fi
+          if [[ ! "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::invalid image digest '${DIGEST}'"
+            exit 1
+          fi
+          if [[ ! "${REUSABLE_REF}" =~ ^(refs/tags/[A-Za-z0-9._-]+|[0-9a-f]{40})$ ]]; then
+            echo "::error::invalid reusable_ref '${REUSABLE_REF}'"
+            exit 1
+          fi
+          jq -n \
+            --arg image "${IMAGE}" \
+            --arg digest "${DIGEST}" \
+            --arg repository "${GITHUB_REPOSITORY}" \
+            --arg ref "${GITHUB_REF}" \
+            --arg sha "${GITHUB_SHA}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg reusable_ref "${REUSABLE_REF}" \
+            '{
+              "_type": "https://in-toto.io/Statement/v0.1",
+              "predicateType": "https://slsa.dev/provenance/v0.2",
+              "subject": [{"name": $image, "digest": {"sha256": ($digest | sub("^sha256:"; ""))}}],
+              "predicate": {
+                "builder": {"id": ("https://github.com/" + $repository + "/.github/workflows/release.yml@" + $ref)},
+                "buildType": ("https://github.com/weftplane/weftplane/.github/workflows/component-release.yml@" + $reusable_ref),
+                "invocation": {
+                  "configSource": {
+                    "uri": ("git+https://github.com/" + $repository + "@" + $sha),
+                    "digest": {"sha1": $sha},
+                    "entryPoint": ".github/workflows/release.yml"
+                  }
+                },
+                "metadata": {
+                  "buildInvocationId": $run_id,
+                  "completeness": {"parameters": true, "environment": true, "materials": true},
+                  "reproducible": false
+                },
+                "materials": [{
+                  "uri": ("git+https://github.com/" + $repository + "@" + $ref),
+                  "digest": {"sha1": $sha}
+                }]
+              }
+            }' > provenance.json
+
+      - name: Attest SLSA-lite provenance (cosign)
+        env:
+          IMAGE: ${{ matrix.images.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign attest --yes --type slsaprovenance --predicate provenance.json "${IMAGE}@${DIGEST}"
+
+      - name: Verify signature and attestations
+        env:
+          IMAGE: ${{ matrix.images.repository }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          CALLER_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+          # Fulcio records the called workflow's job_workflow_ref as the
+          # certificate subject for reusable workflows; the caller workflow
+          # identity is checked first and the reusable workflow identity
+          # (matching reusable_ref: tag, or full SHA when callers SHA-pin) is
+          # the exact fallback.
+          REUSABLE_IDENTITY: https://github.com/weftplane/weftplane/.github/workflows/component-release.yml@${{ inputs.reusable_ref }}
+        run: |
+          set -euo pipefail
+          verify() {
+            local identity="$1"
+            for type in spdxjson slsaprovenance; do
+              cosign verify-attestation \
+                --type "${type}" \
+                --certificate-identity "${identity}" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                "${IMAGE}@${DIGEST}" || return 1
+            done
+            cosign verify \
+              --certificate-identity "${identity}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${IMAGE}@${DIGEST}" || return 1
+          }
+          if ! verify "${CALLER_IDENTITY}"; then
+            echo "Caller identity check failed; retrying with reusable workflow identity ${REUSABLE_IDENTITY}"
+            verify "${REUSABLE_IDENTITY}"
+          fi
+
+  collect-digests:
+    name: Collect image digests
+    needs: build-push
+    if: ${{ inputs.images != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
+    steps:
+      # Caller-workflow jobs share the caller trust domain: another job in the
+      # caller run can overwrite digest-* artifacts (overwrite: true remains a
+      # documented residual). publish-chart compares its downloaded digest
+      # against this output so replacement between collect and publish fails
+      # closed.
+      - name: Download all image digest artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: false
+
+      - name: Collect digests into JSON
+        id: digests
+        env:
+          IMAGES_JSON: ${{ inputs.images }}
+        run: |
+          set -euo pipefail
+          json="{}"
+          image_count="$(printf '%s' "${IMAGES_JSON}" | jq 'length')"
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            digest_file="digests/digest-${name}/digest.txt"
+            if [ ! -f "${digest_file}" ] && [ "${image_count}" = "1" ] && [ -f "digests/digest.txt" ]; then
+              # download-artifact extracts directly when the pattern matches one artifact
+              digest_file="digests/digest.txt"
+            fi
+            if [ ! -f "${digest_file}" ]; then
+              echo "::error::digest artifact for '${name}' is missing digest.txt"
+              exit 1
+            fi
+            digest="$(tr -d '\r\n' < "${digest_file}")"
+            if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::digest artifact for '${name}' is not sha256:<64 lowercase hex>"
+              exit 1
+            fi
+            json="$(printf '%s' "${json}" | jq -c --arg name "${name}" --arg digest "${digest}" '. + {($name): $digest}')"
+          done < <(printf '%s' "${IMAGES_JSON}" | jq -r '.[].name')
+          {
+            echo "digests<<EOF"
+            echo "${json}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  publish-chart:
+    name: Publish chart ${{ matrix.charts.name }} to GHCR (OCI)
+    needs: [tag-guard, build-push, collect-digests]
+    if: ${{ always() && needs.tag-guard.result == 'success' && inputs.charts != '[]' && ((needs.build-push.result == 'success' && needs.collect-digests.result == 'success') || (needs.build-push.result == 'skipped' && needs.collect-digests.result == 'skipped' && inputs.images == '[]')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read # download-artifact handoff from build-push (same run)
+      contents: read
+      packages: write
+      id-token: write # keyless cosign OIDC (Fulcio/Rekor)
+    strategy:
+      fail-fast: false
+      matrix:
+        charts: ${{ fromJSON(inputs.charts) }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate Helm arguments
+        env:
+          LINT_ARGS: ${{ matrix.charts.lint_args }}
+          TEMPLATE_ARGS: ${{ matrix.charts.template_args }}
+        run: |
+          set -euo pipefail
+          reject_dangerous_helm_flags() {
+            local args="$1" label="$2" flag tok
+            set -f
+            # shellcheck disable=SC2086
+            for tok in $args; do
+              for flag in --post-renderer --post-renderer-args --kubeconfig --kube-apiserver --kube-context --kube-token --kube-ca-file --kube-as-user --kube-as-group --registry-config --repository-cache --repository-config --ca-file --cert-file --key-file --insecure-skip-tls-verify; do
+                if [ "$tok" = "$flag" ] || [[ "$tok" == "$flag="* ]]; then
+                  echo "::error::${label} uses forbidden Helm flag ${flag}"
+                  set +f
+                  return 1
+                fi
+              done
+            done
+            set +f
+            return 0
+          }
+          reject_dangerous_helm_flags "${LINT_ARGS:-}" "lint_args"
+          reject_dangerous_helm_flags "${TEMPLATE_ARGS:-}" "template_args"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Log in to GHCR (Helm)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_USER: ${{ github.actor }}
+        run: printf '%s' "${GH_TOKEN}" | helm registry login ghcr.io --username "${GH_USER}" --password-stdin
+
+      - name: Build chart dependencies
+        if: ${{ matrix.charts.deps == true }}
+        env:
+          CHART_PATH: ${{ matrix.charts.path }}
+        run: helm dependency build "${CHART_PATH}"
+
+      # The digest handoff is injected before lint/render/package so those steps
+      # validate the pinned reference and the packaged chart contains it.
+      - name: Download image digest artifact
+        if: ${{ matrix.charts.digest_image != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.charts.digest_image }}
+          path: release-digest
+
+      - name: Inject image digest into chart values
+        id: inject
+        if: ${{ matrix.charts.digest_image != '' }}
+        env:
+          CHART_PATH: ${{ matrix.charts.path }}
+          DIGEST_IMAGE: ${{ matrix.charts.digest_image }}
+          IMAGES_JSON: ${{ inputs.images }}
+          DIGESTS_JSON: ${{ needs.collect-digests.outputs.digests }}
+        run: |
+          set -euo pipefail
+          digest_file="release-digest/digest.txt"
+          if [ ! -f "${digest_file}" ]; then
+            echo "::error::digest artifact for '${DIGEST_IMAGE}' did not contain digest.txt"
+            exit 1
+          fi
+          digest="$(tr -d '\r\n' < "${digest_file}")"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::digest artifact for '${DIGEST_IMAGE}' is not sha256:<64 lowercase hex>"
+            exit 1
+          fi
+          if ! expected_digest="$(printf '%s' "${DIGESTS_JSON:-}" | jq -r --arg name "${DIGEST_IMAGE}" '.[$name] // ""')"; then
+            echo "::error::collect-digests output is not valid JSON"
+            exit 1
+          fi
+          if [ -z "${expected_digest}" ] || [ "${expected_digest}" != "${digest}" ]; then
+            echo "::error::digest artifact for '${DIGEST_IMAGE}' (${digest}) does not match build-push digest '${expected_digest:-<missing>}'"
+            exit 1
+          fi
+          if ! expected_repository="$(printf '%s' "${IMAGES_JSON}" | jq -r --arg name "${DIGEST_IMAGE}" '[.[] | select(.name == $name) | .repository] | first // ""')"; then
+            echo "::error::images input is not valid JSON"
+            exit 1
+          fi
+          if [ -z "${expected_repository}" ]; then
+            echo "::error::images input has no repository for digest_image '${DIGEST_IMAGE}'"
+            exit 1
+          fi
+          python3 -I - "${CHART_PATH}/values.yaml" "${digest}" <<'PY'
+          import re
+          import sys
+          DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+          IMAGE_KEY_RE = re.compile(r"""^(?:image|"image"|'image')[ \t]*:""")
+          DIGEST_KEY_RE = re.compile(r"^  digest:(?:[ \t]|$)")
+          EOL_RE = re.compile(r"(\r\n|\n|\r)$")
+
+
+          def fail(msg):
+              print(f"::error::{msg}", file=sys.stderr)
+              sys.exit(1)
+
+
+          def main():
+              if len(sys.argv) != 3:
+                  fail("usage: patch-chart-digest.py <values.yaml> <sha256:64hex>")
+              path, digest = sys.argv[1], sys.argv[2]
+              if not DIGEST_RE.fullmatch(digest):
+                  fail(f"invalid digest {digest!r}: expected sha256:<64 lowercase hex>")
+              try:
+                  with open(path, "r", encoding="utf-8", newline="") as f:
+                      text = f.read()
+              except OSError as exc:
+                  fail(f"cannot read {path}: {exc}")
+
+              lines = text.splitlines(keepends=True)
+              image_key_lines = []
+              in_image = False
+              targets = []
+              for i, raw in enumerate(lines):
+                  body = raw.rstrip("\r\n")
+                  if not body[:1] in (" ", "\t"):
+                      if body.strip() == "" or body.startswith("#"):
+                          continue
+                      if body in ("---", "..."):
+                          in_image = False
+                          continue
+                      if IMAGE_KEY_RE.match(body):
+                          image_key_lines.append(i)
+                          in_image = True
+                      else:
+                          in_image = False
+                      continue
+                  if not in_image:
+                      continue
+                  if body.lstrip(" \t").startswith("#"):
+                      continue
+                  if DIGEST_KEY_RE.match(body):
+                      targets.append(i)
+
+              if len(image_key_lines) != 1:
+                  fail(f"{path}: expected exactly one top-level 'image:' key, found {len(image_key_lines)}")
+              if len(targets) != 1:
+                  fail(f"{path}: expected exactly one top-level image '  digest:' entry, found {len(targets)}")
+
+              idx = targets[0]
+              old_raw = lines[idx]
+              eol_match = EOL_RE.search(old_raw)
+              eol = eol_match.group(1) if eol_match else ""
+
+              new_body = f'  digest: "{digest}"'
+              lines[idx] = new_body + eol
+              with open(path, "w", encoding="utf-8", newline="") as f:
+                  f.write("".join(lines))
+
+              with open(path, "r", encoding="utf-8", newline="") as f:
+                  reread = [ln.rstrip("\r\n") for ln in f.read().splitlines(keepends=True)]
+              exact = sum(1 for ln in reread if ln == new_body)
+              if exact != 1:
+                  fail(f"{path}: post-patch verification failed: {exact} matching lines")
+              print(f"patched {path}:{idx + 1}: {new_body}")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          {
+            echo "digest=${digest}"
+            echo "repository=${expected_repository}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Injected ${DIGEST_IMAGE} digest ${digest} into ${CHART_PATH}/values.yaml"
+
+      - name: Verify effective image values with Helm
+        if: ${{ matrix.charts.digest_image != '' }}
+        env:
+          CHART_PATH: ${{ matrix.charts.path }}
+          DIGEST: ${{ steps.inject.outputs.digest }}
+          EXPECTED_REPOSITORY: ${{ steps.inject.outputs.repository }}
+        run: |
+          set -euo pipefail
+          vdir="${RUNNER_TEMP}/verify-chart"
+          rm -rf "${vdir}"
+          mkdir -p "${vdir}/templates"
+          cat > "${vdir}/Chart.yaml" <<'EOF'
+          apiVersion: v2
+          name: verify
+          version: 0.1.0
+          EOF
+          cat > "${vdir}/templates/verify.yaml" <<'EOF'
+          {{- $vals := fromJson (toJson .Values) -}}
+          {{ dict "digest" (dig "image" "digest" "<missing-digest>" $vals) "repository" (dig "image" "repository" "<missing-repository>" $vals) | toJson }}
+          EOF
+          if ! raw="$(helm template verify "${vdir}" --values "${CHART_PATH}/values.yaml")"; then
+            echo "::error::helm template failed while verifying effective image values in ${CHART_PATH}/values.yaml"
+            exit 1
+          fi
+          rendered="$(printf '%s\n' "${raw}" | sed -e '/^---$/d' -e '/^#/d' | tr -d '\r\n')"
+          if ! actual_lines="$(printf '%s' "${rendered}" | jq -r '(.digest // ""), (.repository // "")' 2>/dev/null)"; then
+            echo "::error::Helm verification chart did not render valid values from ${CHART_PATH}/values.yaml"
+            exit 1
+          fi
+          actual_digest="$(printf '%s\n' "${actual_lines}" | sed -n '1p')"
+          actual_repository="$(printf '%s\n' "${actual_lines}" | sed -n '2p')"
+          if [ "${actual_digest}" != "${DIGEST}" ]; then
+            echo "::error::effective image.digest in ${CHART_PATH}/values.yaml is '${actual_digest}', expected '${DIGEST}'"
+            exit 1
+          fi
+          if [ "${actual_repository}" != "${EXPECTED_REPOSITORY}" ]; then
+            echo "::error::effective image.repository in ${CHART_PATH}/values.yaml is '${actual_repository}', expected '${EXPECTED_REPOSITORY}'"
+            exit 1
+          fi
+
+      - name: Lint chart
+        env:
+          CHART_PATH: ${{ matrix.charts.path }}
+          LINT_ARGS: ${{ matrix.charts.lint_args }}
+        run: |
+          set -euo pipefail
+          set -f
+          # shellcheck disable=SC2086
+          helm lint "${CHART_PATH}" ${LINT_ARGS}
+
+      - name: Render chart
+        env:
+          CHART_PATH: ${{ matrix.charts.path }}
+          CHART_NAME: ${{ matrix.charts.name }}
+          TEMPLATE_ARGS: ${{ matrix.charts.template_args }}
+        run: |
+          set -euo pipefail
+          set -f
+          if [ -n "${TEMPLATE_ARGS:-}" ]; then
+            # shellcheck disable=SC2086
+            helm template ${TEMPLATE_ARGS} >/dev/null
+          else
+            helm template "${CHART_NAME}" "${CHART_PATH}" >/dev/null
+          fi
+
+      - name: Package and push chart
+        id: chart
+        env:
+          CHART_PATH: ${{ matrix.charts.path }}
+          CHART_NAME: ${{ matrix.charts.name }}
+        run: |
+          set -euo pipefail
+          ver="${GITHUB_REF_NAME#v}"
+          # Chart.yaml version/appVersion are authoritative (the tag guard
+          # already asserted version == tag); do not override them.
+          helm package "${CHART_PATH}"
+          out="$(helm push "${CHART_NAME}-${ver}.tgz" oci://ghcr.io/weftplane 2>&1)"
+          echo "$out"
+          digest="$(printf '%s\n' "$out" | awk '/^Digest: / {print $2}')"
+          test -n "$digest"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR (Docker, for cosign)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign chart (keyless)
+        env:
+          CHART_NAME: ${{ matrix.charts.name }}
+          DIGEST: ${{ steps.chart.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/weftplane/${CHART_NAME}@${DIGEST}"
+
+      - name: Verify chart signature
+        env:
+          CHART_NAME: ${{ matrix.charts.name }}
+          DIGEST: ${{ steps.chart.outputs.digest }}
+          CALLER_IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+          REUSABLE_IDENTITY: https://github.com/weftplane/weftplane/.github/workflows/component-release.yml@${{ inputs.reusable_ref }}
+        run: |
+          set -euo pipefail
+          verify() {
+            cosign verify \
+              --certificate-identity "$1" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "ghcr.io/weftplane/${CHART_NAME}@${DIGEST}"
+          }
+          if ! verify "${CALLER_IDENTITY}"; then
+            echo "Caller identity check failed; retrying with reusable workflow identity ${REUSABLE_IDENTITY}"
+            verify "${REUSABLE_IDENTITY}"
+          fi
+
+  github-release:
+    name: Create GitHub release
+    needs: [tag-guard, publish-chart]
+    if: ${{ inputs.create_release && inputs.charts != '[]' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Log in to GHCR (Helm)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_USER: ${{ github.actor }}
+        run: printf '%s' "${GH_TOKEN}" | helm registry login ghcr.io --username "${GH_USER}" --password-stdin
+
+      - name: Download published charts
+        env:
+          CHARTS_JSON: ${{ inputs.charts }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${CHARTS_JSON}" | jq -e 'type == "array" and all(.[]; (.name | type == "string" and length > 0))' >/dev/null
+          ver="${GITHUB_REF_NAME#v}"
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            helm pull "oci://ghcr.io/weftplane/${name}" --version "$ver"
+          done < <(printf '%s' "${CHARTS_JSON}" | jq -r '.[].name')
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CHARTS_JSON: ${{ inputs.charts }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${CHARTS_JSON}" | jq -e 'type == "array" and all(.[]; (.name | type == "string" and length > 0))' >/dev/null
+          ver="${GITHUB_REF_NAME#v}"
+          tag="${GITHUB_REF_NAME}"
+          repo_name="${GITHUB_REPOSITORY#*/}"
+          assets=()
+          while IFS= read -r name; do
+            [ -n "$name" ] || continue
+            asset="${name}-${ver}.tgz"
+            test -f "$asset"
+            assets+=("$asset")
+          done < <(printf '%s' "${CHARTS_JSON}" | jq -r '.[].name')
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --title "${repo_name} ${tag}" \
+              --generate-notes
+          fi
