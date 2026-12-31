@@ -4,8 +4,8 @@
 {{- if .Values.bootstrap.databaseBootstrap.enabled }}
 {{- $ns := .Release.Namespace }}
 {{- $db := .Values.bootstrap.databaseBootstrap }}
-{{- $kubectlImage := default "alpine/k8s:1.31.4" $db.kubectlImage }}
-{{- $postgresImage := default "postgres:17.6-alpine" $db.postgresImage }}
+{{- $kubectlImage := default "alpine/k8s:1.31.4@sha256:9c4976d47656d78cf53a92b0203fc54ac45eae18a2b45001ac221c27da4c8036" $db.kubectlImage }}
+{{- $postgresImage := default "postgres:17.6-alpine@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94" $db.postgresImage }}
 {{- $timeoutSeconds := int (default 300 $db.timeoutSeconds) }}
 
 {{- /* Component enablement (missing keys fall back to the umbrella defaults). */}}
@@ -120,6 +120,11 @@
 {{- if $studio }}
 {{- $components = append $components "studio" }}
 {{- end }}
+{{- /* Get is name-scoped over every component DSN Secret, enabled or not: the
+       fetch script reads them all so a disabled component's existing Secret
+       keeps its password instead of being treated as missing (403) and
+       rotated. apply-secrets.sh still creates only enabled components. */}}
+{{- $secretNames := uniq (list $adminSecret "weftplane-core-db" "gate-db" "gateway-db-creds" "lens-db" "registry-db" "studio-db") }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -155,7 +160,16 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "create", "patch"]
+    resourceNames:
+      {{- range $secretNames }}
+      - {{ . | quote }}
+      {{- end }}
+    verbs: ["get"]
+  # RBAC create cannot be scoped by resourceNames; apply-secrets.sh only
+  # creates the fixed component DSN Secret names after get checks above.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -423,8 +437,9 @@ data:
         echo "secret/$name already exists; leaving it unchanged"
         continue
       fi
-      kubectl -n "$ns" create secret generic "$name" --from-file="$dir" >/dev/null
-      kubectl -n "$ns" label secret "$name" app.kubernetes.io/managed-by=weftplane-bootstrap >/dev/null
+      kubectl -n "$ns" create secret generic "$name" --from-file="$dir" --dry-run=client -o yaml \
+        | kubectl label --local -f - app.kubernetes.io/managed-by=weftplane-bootstrap -o yaml \
+        | kubectl -n "$ns" create -f - >/dev/null
       echo "created secret/$name"
       created=$((created + 1))
     done
@@ -571,6 +586,8 @@ spec:
     spec:
       serviceAccountName: weftplane-db-bootstrap
       restartPolicy: Never
+      securityContext:
+        {{- include "weftplane.bootstrap.podSecurityContext" . | nindent 8 }}
       volumes:
         - name: scripts
           configMap:
@@ -578,6 +595,8 @@ spec:
             defaultMode: 0555
         - name: work
           emptyDir: {medium: Memory}   # DB passwords never touch node disk
+        - name: tmp
+          emptyDir: {}
         - name: registry-migrations
           configMap:
             name: weftplane-db-bootstrap-config
@@ -590,8 +609,12 @@ spec:
         - name: fetch-db
           image: {{ $kubectlImage | quote }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "weftplane.bootstrap.containerSecurityContext" . | nindent 12 }}
           command: ["/bin/sh", "/scripts/fetch-db.sh"]
           env:
+            - name: HOME
+              value: /tmp
             - name: NAMESPACE
               value: {{ $ns | quote }}
             - name: DB_MODE
@@ -608,11 +631,17 @@ spec:
               readOnly: true
             - name: work
               mountPath: /work
+            - name: tmp
+              mountPath: /tmp
         - name: wait-and-bootstrap
           image: {{ $postgresImage | quote }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "weftplane.bootstrap.containerSecurityContext" . | nindent 12 }}
           command: ["/bin/sh", "/scripts/wait-and-bootstrap.sh"]
           env:
+            - name: HOME
+              value: /tmp
             - name: DB_MODE
               value: {{ $dbMode | quote }}
             - name: PGHOST
@@ -648,12 +677,18 @@ spec:
               readOnly: true
             - name: work
               mountPath: /work
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: apply-secrets
           image: {{ $kubectlImage | quote }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "weftplane.bootstrap.containerSecurityContext" . | nindent 12 }}
           command: ["/bin/sh", "/scripts/apply-secrets.sh"]
           env:
+            - name: HOME
+              value: /tmp
             - name: NAMESPACE
               value: {{ $ns | quote }}
           volumeMounts:
@@ -662,6 +697,8 @@ spec:
               readOnly: true
             - name: work
               mountPath: /work
+            - name: tmp
+              mountPath: /tmp
 {{- end }}
 {{- end }}
 {{- end }}

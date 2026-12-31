@@ -11,9 +11,10 @@ site/
 
 # Helm packaging artifacts
 *.tgz
-# Chart.lock is committed: it pins the OCI subchart digests.
-# The vendored Studio chart (charts/weftplane-studio/) is committed; the
-# OCI subchart .tgz files are rebuilt by `helm dependency build` in CI.
+# Chart.lock is committed: it pins the dependency chart versions and OCI
+# provenance digests of the chart artifacts (Studio included). Container image
+# digests are pinned separately in chart values (image.digest etc.).
+# No chart is vendored; charts/*.tgz is rebuilt by `helm dependency build` in CI.
 
 # Logs & temp
 *.log

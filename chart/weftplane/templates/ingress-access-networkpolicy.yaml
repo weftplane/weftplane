@@ -1,25 +1,81 @@
-{{- /*
-Additive NetworkPolicy for the ingress path.
-
-The component charts' own policies only admit in-cluster namespace peers:
-the Gateway's :8443 agent listener allows namespaces labelled
-weftplane.io/agent-namespace, and Studio's API allows the release namespace
-plus networkPolicy.allowedPeerNamespaces. An ingress controller in another
-namespace — and, more importantly, a cloud load balancer (ALB/NLB) whose
-traffic arrives from an address outside every namespaceSelector — is
-therefore dropped, which surfaces as 504s at the ingress.
-
-NetworkPolicy rules are additive, so this policy adds an allow rule for the
-public listener without weakening the rest of the component policy (egress
-stays governed by the component's own policy). Gateway :8443 is the
-token-authenticated agent listener; Studio's API is HTTPS. Set
-ingress.networkPolicy.controllerCIDR to narrow the admitted source to the
-controller/LB subnet in production. */}}
+{{- /* Additive NetworkPolicies for the ingress path. Component charts
+default-deny or allow only in-cluster/namespace peers, so an ingress
+controller outside the release namespace (or a cloud LB whose traffic comes
+from outside every namespaceSelector) is dropped on public ports. These
+policies admit only the explicit ingress.networkPolicy controller sources
+(controllerNamespace and/or controllerCIDR) to the exposed public listener
+ports; component egress stays governed by the component's own policy.
+Fail-closed: ingress.networkPolicy.allowController=true plus at least one
+source is required when ingress.enabled=true (validate.yaml). */}}
 {{- if and .Values.ingress.enabled .Values.ingress.networkPolicy.allowController }}
 {{- $ing := .Values.ingress }}
+{{- $np := $ing.networkPolicy }}
+{{- $peers := list }}
+{{- with $np.controllerNamespace }}
+{{- $peers = append $peers (dict "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .))) }}
+{{- end }}
+{{- with $np.controllerCIDR }}
+{{- $peers = append $peers (dict "ipBlock" (dict "cidr" .)) }}
+{{- end }}
+{{- if eq (len $peers) 0 }}
+{{- fail "ingress.networkPolicy.allowController=true requires ingress.networkPolicy.controllerNamespace and/or controllerCIDR; refusing to render an ingress rule with an empty from (allow-all) block" }}
+{{- end }}
+{{- $coreIngress := dig "services" "core" "enabled" true $ing }}
+{{- $registryIngress := dig "services" "registry" "enabled" true $ing }}
 {{- $gatewayIngress := dig "services" "gateway" "enabled" true $ing }}
 {{- $studioIngress := dig "services" "studio" "enabled" true $ing }}
-{{- if and $gatewayIngress .Values.gateway.enabled .Values.gateway.networkPolicy.enabled }}
+{{- if and $coreIngress .Values.core.enabled (eq (include "weftplane.npEnabled" (dict "np" .Values.core.networkPolicy "key" "core.networkPolicy.enabled")) "true") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-core-ingress-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: core
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: core
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- toYaml $peers | nindent 8 }}
+      ports:
+        - port: {{ .Values.core.containerPort | default 8081 }}
+          protocol: TCP
+{{- end }}
+{{- if and $registryIngress .Values.registry.enabled (eq (include "weftplane.npEnabled" (dict "np" .Values.registry.networkPolicy "key" "registry.networkPolicy.enabled")) "true") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-registry-ingress-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: registry
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: registry
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        {{- toYaml $peers | nindent 8 }}
+      ports:
+        - port: {{ .Values.registry.containerPort | default 8080 }}
+          protocol: TCP
+{{- end }}
+{{- if and $gatewayIngress .Values.gateway.enabled (eq (include "weftplane.npEnabled" (dict "np" .Values.gateway.networkPolicy "key" "gateway.networkPolicy.enabled")) "true") }}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -37,16 +93,13 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes: ["Ingress"]
   ingress:
-    - ports:
+    - from:
+        {{- toYaml $peers | nindent 8 }}
+      ports:
         - port: 8443
           protocol: TCP
-{{- with .Values.ingress.networkPolicy.controllerCIDR }}
-      from:
-        - ipBlock:
-            cidr: {{ . }}
 {{- end }}
-{{- end }}
-{{- if and $studioIngress .Values.studio.enabled .Values.studio.networkPolicy.enabled }}
+{{- if and $studioIngress .Values.studio.enabled (eq (include "weftplane.npEnabled" (dict "np" .Values.studio.networkPolicy "key" "studio.networkPolicy.enabled")) "true") }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -66,13 +119,10 @@ spec:
       weftplane.io/studio: "true"
   policyTypes: ["Ingress"]
   ingress:
-    - ports:
+    - from:
+        {{- toYaml $peers | nindent 8 }}
+      ports:
         - port: {{ .Values.studio.apiPort | default 9447 }}
           protocol: TCP
-{{- with .Values.ingress.networkPolicy.controllerCIDR }}
-      from:
-        - ipBlock:
-            cidr: {{ . }}
-{{- end }}
 {{- end }}
 {{- end }}

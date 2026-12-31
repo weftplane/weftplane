@@ -1,0 +1,87 @@
+{{- /* Istio exposure: rendered instead of Kubernetes Ingress when
+ingress.enabled=true and ingress.className=istio. Each enabled public
+component gets a VirtualService attached to ingress.istio.gatewayNamespace/
+ingress.istio.gatewayName; TLS-terminating backends get a DestinationRule
+(TLS SIMPLE, CA verified against ingress.istio.caCertificates, no
+insecureSkipVerify). Host resolution matches ingress.yaml. */ -}}
+{{- $values := fromYaml (toYaml .Values) }}
+{{- $ing := dig "ingress" (dict) $values }}
+{{- if and (dig "enabled" false $ing) (eq (dig "className" "" $ing | default "") "istio") }}
+{{- $domain := dig "domain" "" $ing | default "" }}
+{{- $istio := dig "istio" (dict) $ing }}
+{{- $gwNS := dig "gatewayNamespace" "" $istio | default "" }}
+{{- $gwName := dig "gatewayName" "" $istio | default "" }}
+{{- if or (not $gwNS) (not $gwName) }}
+{{- fail "ingress.className=istio requires ingress.istio.gatewayName and ingress.istio.gatewayNamespace" }}
+{{- end }}
+{{- $gwRef := printf "%s/%s" $gwNS $gwName }}
+{{- $caCert := dig "caCertificates" "" $istio | default "" }}
+{{- $gwTLS := dig "gateway" "agentTls" "secretName" "" $values | default "" }}
+{{- $registryTLS := dig "registry" "tls" "secretRef" "" $values | default "" }}
+{{- $components := list
+      (dict "key" "console" "service" (dig "console" "fullnameOverride" "weftplane-console" $values) "port" 80 "enabled" (dig "console" "enabled" false $values))
+      (dict "key" "core" "service" (dig "core" "fullnameOverride" "weftplane-core" $values) "port" 8081 "enabled" (dig "core" "enabled" false $values))
+      (dict "key" "registry" "service" (dig "registry" "fullnameOverride" "weftplane-registry" $values) "port" 8080 "enabled" (dig "registry" "enabled" false $values))
+      (dict "key" "gateway" "service" (dig "gateway" "fullnameOverride" "weftplane-gateway" $values) "port" 8443 "enabled" (dig "gateway" "enabled" false $values))
+      (dict "key" "studio" "service" (dig "studio" "fullnameOverride" "weftplane-studio" $values) "port" 9447 "enabled" (dig "studio" "enabled" false $values))
+}}
+{{- range $c := $components }}
+{{- if and $c.enabled (dig "services" $c.key "enabled" true $ing) }}
+{{- $host := dig "hosts" $c.key "" $ing | default "" }}
+{{- if not $host }}
+{{- $host = printf "%s.%s" $c.key $domain }}
+{{- end }}
+{{- $svcHost := printf "%s.%s.svc.cluster.local" $c.service $.Release.Namespace }}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $c.service }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: {{ $c.key }}
+spec:
+  hosts:
+    - {{ $host | quote }}
+  gateways:
+    - {{ $gwRef | quote }}
+  http:
+    - route:
+        - destination:
+            host: {{ $svcHost | quote }}
+            port:
+              number: {{ $c.port }}
+      {{- if has $c.key (list "core" "gateway" "studio") }}
+      retries:
+        attempts: 0
+      {{- end }}
+{{- $needsTLS := or (eq $c.key "studio") (and (eq $c.key "gateway") $gwTLS) (and (eq $c.key "registry") $registryTLS) }}
+{{- if $needsTLS }}
+{{- if not $caCert }}
+{{- fail (printf "ingress.className=istio: %s terminates TLS; set ingress.istio.caCertificates to the CA certificate path inside the ingressgateway pod" $c.key) }}
+{{- end }}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: {{ $c.service }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/component: {{ $c.key }}
+spec:
+  host: {{ $svcHost | quote }}
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+      caCertificates: {{ $caCert | quote }}
+      sni: {{ $svcHost | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

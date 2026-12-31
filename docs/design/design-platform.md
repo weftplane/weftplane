@@ -34,7 +34,7 @@ Anything not fixed here is deferred to the component design records (see §9 for
 2. **NG2 — Model hosting.** No model serving; Weftplane routes to external providers via Weftplane Gateway.
 3. **NG3 — General artifact registry.** The Registry handles the four agent artifact classes (§5.1); it is not a generic Docker Hub/Artifactory replacement (though it *uses* OCI registries as storage).
 4. **NG4 — Replacement for Kubernetes security.** Gate layers policy *on top of* Kubernetes RBAC/admission; it does not replace them.
-5. **NG5 — v1 scope:** Studio evaluation harnesses, AgentWorkflow orchestration engine, and cross-tenant artifact marketplace are specified beyond the core control plane. Studio 1.0.3 has since shipped from its own repository and is vendored verbatim into the umbrella chart; the AgentWorkflow engine and cross-tenant artifact marketplace remain unimplemented and deferred past GA.
+5. **NG5 — v1 scope:** Studio evaluation harnesses, AgentWorkflow orchestration engine, and cross-tenant artifact marketplace are specified beyond the core control plane. Studio 1.0.4 has since shipped from its own repository and is consumed by the umbrella chart as an OCI dependency (no vendored copy); the AgentWorkflow engine and cross-tenant artifact marketplace remain unimplemented and deferred past GA.
 
 ## 3. Glossary
 
@@ -181,9 +181,9 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | **Gateway** | `weftplane-gateway` | Model routing (provider keys, budgets, fallback), MCP gateway, A2A endpoint | Model routing API, MCP proxy contract, A2A |
 | **Lens** | `weftplane-lens` | OTel ingestion, trace/tool-call/token/cost store, query API | OTel semantic conventions for agents, Lens query API |
 | **Console** | `weftplane-console` | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
-| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Public repository — released (chart 1.0.3) |
+| **Studio** | `weftplane-studio` | Agent composition, eval harness, test runs via Gateway sandboxes | Public repository — released (chart 1.0.4) |
 | **CLI** | `weftplane-cli` | `wftctl` binary; full platform surface; CI-friendly | CLI contract ([design-cli.md](https://github.com/weftplane/weftplane-cli/blob/main/docs/design-cli.md)) |
-| **Umbrella** | `weftplane` | Brand, docs site, umbrella Helm chart, community files, release orchestration | Install experience |
+| **Umbrella** | `weftplane` | Brand, docs site, umbrella Helm chart, community files, release orchestration | Install experience (thin wiring values + production example; a plain default render fails closed until cluster-specific NetworkPolicy CIDRs are supplied) |
 
 ### 6.2 Request paths
 

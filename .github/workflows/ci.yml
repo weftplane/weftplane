@@ -31,6 +31,37 @@ jobs:
           }
           exit $fail
 
+  pr-lint:
+    # PR check path: Conventional Commit PR title and commit subjects.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Lint PR title and commit subjects
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          fail=0
+          re='^(feat|fix|docs|chore|refactor|test|ci|build|perf|revert)(\(.+\))?(!)?: .+'
+          echo "PR title: ${PR_TITLE}"
+          printf '%s' "${PR_TITLE}" | grep -Eq "$re" || {
+            echo "::error::PR title does not follow Conventional Commits: '<type>(<scope>)?!: <subject>'"
+            fail=1
+          }
+          for c in $(git log --no-merges --pretty=%H "origin/${BASE_REF}..HEAD"); do
+            subject="$(git show -s --format=%s "$c")"
+            echo "Commit ${c}: ${subject}"
+            printf '%s' "${subject}" | grep -Eq "$re" || {
+              echo "::error::Commit ${c} subject does not follow Conventional Commits: '<type>(<scope>)?!: <subject>'"
+              fail=1
+            }
+          done
+          exit $fail
+
   dco:
     # PR check path (plan §8 DCO): every non-merge commit in the PR must
     # carry a Signed-off-by trailer, verified from git history. If this
@@ -60,11 +91,159 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Build chart dependencies
-        run: helm dependency build chart/weftplane
-      - name: Lint umbrella chart
-        run: helm lint chart/weftplane
-      - name: Render default install
-        run: helm template weftplane chart/weftplane -n weftplane-system > /dev/null
-      - name: Render with Studio enabled
-        run: helm template weftplane chart/weftplane -n weftplane-system --set studio.enabled=true > /dev/null
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v4.3.3
+      - name: Verify Chart.lock and dependency drift
+        run: |
+          set -euo pipefail
+          helm dependency build chart/weftplane
+          if ! git diff --exit-code; then
+            echo "::error::Chart.lock or chart files changed after helm dependency build; run 'helm dependency update chart/weftplane' and commit Chart.lock"
+            exit 1
+          fi
+      - name: Lint umbrella chart (production example)
+        run: |
+          set -euo pipefail
+          # The umbrella values.yaml is fail-closed: a plain default render
+          # fails by design (asserted in the next step). Lint with the
+          # production example, whose RFC 5737 placeholder CIDRs render.
+          helm lint chart/weftplane -f chart/weftplane/examples/values-production.yaml
+      - name: Default render fails closed on missing NetworkPolicy CIDR keys
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/render"
+          if helm template weftplane chart/weftplane -n weftplane-system \
+              >"$RUNNER_TEMP/default.out" 2>&1; then
+            echo "::error::plain default render must fail closed on missing NetworkPolicy CIDR keys"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/default.out"
+          grep -qE 'allowEgressCIDRs|apiserverIngressCIDRs|NetworkPolicy' \
+            "$RUNNER_TEMP/default.out" || {
+            echo "::error::default render failure did not mention the missing CIDR keys"
+            exit 1
+          }
+      - name: Render production example (Studio enabled) and Istio exposure
+        run: |
+          set -euo pipefail
+          helm template weftplane chart/weftplane -n weftplane-system \
+            -f chart/weftplane/examples/values-production.yaml \
+            > "$RUNNER_TEMP/render/example.yaml"
+          # The production example enables Studio with explicit CIDRs; assert the
+          # Studio-enabled positive render actually emits Studio resources.
+          grep -q 'name: weftplane-studio' "$RUNNER_TEMP/render/example.yaml" || {
+            echo "::error::production example render must include Studio resources (studio.enabled=true)"
+            exit 1
+          }
+          helm template weftplane chart/weftplane -n weftplane-system \
+            -f chart/weftplane/examples/values-production.yaml \
+            --set ingress.className=istio > "$RUNNER_TEMP/render/istio.yaml"
+          # Per-component networkPolicy.enabled=false is the documented escape
+          # hatch (for clusters with an external default-deny policy): required
+          # CIDR keys are skipped and no component NetworkPolicy renders.
+          helm template weftplane chart/weftplane -n weftplane-system \
+            -f chart/weftplane/examples/values-production.yaml \
+            --set gate.networkPolicy.enabled=false \
+            --set-json 'gate.networkPolicy.allowEgressCIDRs=[]' \
+            --set-json 'gate.networkPolicy.apiserverIngressCIDRs=[]' \
+            --set operator.networkPolicy.enabled=false \
+            --set-json 'operator.networkPolicy.allowEgressCIDRs=[]' \
+            --set-json 'operator.networkPolicy.apiserverIngressCIDRs=[]' \
+            --set fleet.networkPolicy.enabled=false \
+            --set-json 'fleet.networkPolicy.allowEgressCIDRs=[]' \
+            --set gateway.networkPolicy.enabled=false \
+            --set gateway.networkPolicy.apiServerCIDR= \
+            --set-json 'gateway.networkPolicy.apiserverPodCIDRs=[]' \
+            --set-json 'gateway.networkPolicy.apiserverPodPorts=[]' \
+            --set core.networkPolicy.enabled=false \
+            --set-json 'core.networkPolicy.egress.allowedCIDRs=[]' \
+            --set-json 'core.networkPolicy.egress.allowedPeers=[]' \
+            --set studio.networkPolicy.enabled=false \
+            --set studio.networkPolicy.databaseCIDR= \
+            --set-json 'studio.networkPolicy.databaseCIDRs=[]' \
+            --set studio.networkPolicy.probeCIDR= \
+            --set console.networkPolicy.enabled=false \
+            > "$RUNNER_TEMP/render/np-disabled.yaml"
+      - name: Disabled NetworkPolicies and additive rules are absent from the escape-hatch render
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/render/np-disabled.yaml"
+          names=$(awk '/^kind: NetworkPolicy$/{k=1; next}
+            k && /^  name:/{print $2; k=0}' "$manifest")
+          for name in \
+            weftplane-console weftplane-core weftplane-gate weftplane-gateway \
+            weftplane-fleet weftplane-operator weftplane-studio \
+            weftplane-core-ingress-access weftplane-gateway-ingress-access \
+            weftplane-studio-ingress-access; do
+            if printf '%s\n' "$names" | grep -qx "$name"; then
+              echo "::error::networkPolicy.enabled=false render still emits NetworkPolicy ${name}"
+              exit 1
+            fi
+          done
+      - name: Fail-closed render negatives
+        run: |
+          set -euo pipefail
+          example=chart/weftplane/examples/values-production.yaml
+          expect_fail() {
+            desc=$1; shift
+            if helm template weftplane chart/weftplane -n weftplane-system "$@" \
+                >/dev/null 2>"$RUNNER_TEMP/neg.err"; then
+              echo "::error::${desc} must fail render (expected failure, got success)"
+              exit 1
+            fi
+            echo "OK (expected failure): ${desc}"
+            sed -n '1,3p' "$RUNNER_TEMP/neg.err"
+          }
+          # Required NetworkPolicy destinations / webhook ingress (example overlay).
+          expect_fail "missing gate egress" -f "$example" \
+            --set-json 'gate.networkPolicy.allowEgressCIDRs=[]'
+          expect_fail "missing gate webhook ingress" -f "$example" \
+            --set-json 'gate.networkPolicy.apiserverIngressCIDRs=[]'
+          expect_fail "missing operator egress" -f "$example" \
+            --set-json 'operator.networkPolicy.allowEgressCIDRs=[]'
+          expect_fail "missing operator webhook ingress" -f "$example" \
+            --set-json 'operator.networkPolicy.apiserverIngressCIDRs=[]'
+          expect_fail "missing fleet egress" -f "$example" \
+            --set-json 'fleet.networkPolicy.allowEgressCIDRs=[]'
+          expect_fail "missing gateway apiserver destination" -f "$example" \
+            --set gateway.networkPolicy.apiServerCIDR= \
+            --set-json 'gateway.networkPolicy.apiserverPodCIDRs=[]' \
+            --set-json 'gateway.networkPolicy.apiserverPodPorts=[]'
+          # Catch-all CIDRs without their boolean opt-in.
+          expect_fail "gateway catch-all apiServerCIDR without apiserverAllowAny" -f "$example" \
+            --set gateway.networkPolicy.apiServerCIDR=0.0.0.0/0
+          expect_fail "studio catch-all databaseCIDR without databaseAllowAny" -f "$example" \
+            --set studio.networkPolicy.databaseCIDR=0.0.0.0/0
+          # Non-boolean opt-in (string "true" must be rejected).
+          expect_fail "non-boolean gate egressAllowAny" -f "$example" \
+            --set-string gate.networkPolicy.egressAllowAny=true
+          expect_fail "non-boolean gateway apiserverAllowAny" -f "$example" \
+            --set-string gateway.networkPolicy.apiserverAllowAny=true
+          # Null networkPolicy.enabled must fail closed rather than rendering
+          # no NetworkPolicy (Helm strips the explicit null; the component guard
+          # rejects the resulting nil).
+          for component in console studio core gate gateway operator fleet lens registry; do
+            expect_fail "null ${component}.networkPolicy.enabled" -f "$example" \
+              --set-json "${component}.networkPolicy.enabled=null"
+          done
+          # Malformed CIDR syntax.
+          expect_fail "malformed CIDR prefix (1.2.3.4/33)" -f "$example" \
+            --set-json 'gate.networkPolicy.allowEgressCIDRs=["1.2.3.4/33"]'
+          expect_fail "malformed IPv6 CIDR (2001:db8:::1/64)" -f "$example" \
+            --set-json 'gate.networkPolicy.allowEgressCIDRs=["2001:db8:::1/64"]'
+          expect_fail "malformed CIDR (foo/bar)" -f "$example" \
+            --set-json 'gate.networkPolicy.allowEgressCIDRs=["foo/bar"]'
+          # Existing exposure/Studio fail-closed gates on the bare defaults.
+          expect_fail "studio.enabled=true without NetworkPolicy CIDRs" \
+            --set studio.enabled=true
+          expect_fail "ingress.enabled=true without TLS and controller allow-list" \
+            --set ingress.enabled=true
+      - name: Validate rendered manifests with kubeconform
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$RUNNER_TEMP/render:/render:ro" \
+            ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c \
+            -strict -ignore-missing-schemas -summary /render

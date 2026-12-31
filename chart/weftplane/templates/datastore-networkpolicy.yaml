@@ -1,0 +1,126 @@
+{{- /* Default-deny NetworkPolicies for the umbrella-owned embedded datastores:
+embedded Postgres (postgresql.enabled) and the embedded OCI registry
+(registry.embedded.enabled). Both deny ingress and egress except cluster DNS
+and the explicit component/hook peers below. Component NetworkPolicies remain
+additive; these policies narrow what can reach the datastores. */ -}}
+{{- if .Values.postgresql.enabled }}
+{{- $peers := list }}
+{{- if .Values.core.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "core" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.gate.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gate" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.gateway.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gateway" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.registry.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "registry" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.fleet.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "weftplane-fleet" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.lens.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "lens" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.studio.enabled }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "studio" "app.kubernetes.io/instance" .Release.Name "weftplane.io/studio" "true"))) }}
+{{- end }}
+{{- if and (dig "enabled" false (dig "bootstrap" (dict) (fromYaml (toYaml .Values)))) (dig "enabled" false (dig "databaseBootstrap" (dict) (dig "bootstrap" (dict) (fromYaml (toYaml .Values))))) }}
+{{- $peers = append $peers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "weftplane" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/part-of" "weftplane" "app.kubernetes.io/component" "db-bootstrap"))) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-postgres-networkpolicy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: postgres
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: weftplane-postgres
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    {{- if $peers }}
+    - from:
+        {{- toYaml $peers | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- else }}
+    []
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}
+{{- if and .Values.registry.enabled .Values.registry.embedded.enabled }}
+{{- $ociPeers := list }}
+{{- if .Values.registry.enabled }}
+{{- $ociPeers = append $ociPeers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "registry" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.gate.enabled }}
+{{- $ociPeers = append $ociPeers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "gate" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+{{- if .Values.operator.enabled }}
+{{- $ociPeers = append $ociPeers (dict "podSelector" (dict "matchLabels" (dict "app.kubernetes.io/name" "operator" "app.kubernetes.io/instance" .Release.Name))) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-oci-networkpolicy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: weftplane
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: weftplane
+    app.kubernetes.io/component: oci
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: weftplane-oci
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    {{- if $ociPeers }}
+    - from:
+        {{- toYaml $ociPeers | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 5000
+    {{- else }}
+    []
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+{{- end }}

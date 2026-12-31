@@ -9,18 +9,26 @@ rotation and upgrades live in [Administration](administration.md).
 Component values pass through the umbrella chart under their top-level keys —
 `core.*`, `gate.*`, `gateway.*`, `lens.*`, `registry.*`, `console.*`,
 `fleet.*`, `operator.*`, `studio.*` — alongside the umbrella's own
-`postgresql.*`, `ociRegistry.*`, `ingress.*`, and `bootstrap.*` blocks. Apply a
-change with:
+`postgresql.*`, `externalDatabase.*`, `bootstrap.*`, and `ingress.*` blocks.
+The umbrella wires the embedded registry through `registry.embedded.*` and
+`registry.backend.*` (there is no `ociRegistry` block). Most settings are
+fail-closed: a plain `helm template`/`helm install`/`helm upgrade` with no
+values file fails render with an actionable message naming the missing
+NetworkPolicy CIDR keys. Cluster-specific leaves (TLS/controller sources, IdP
+and provider egress, apiserver CIDRs, Studio CIDRs, registry storage, Lens
+telemetry) are shown in `chart/weftplane/examples/values-production.yaml`
+with RFC 5737 documentation placeholders to replace; see
+[Installation](installation.md) and the chart README for the full reference.
+`my-values.yaml` below means your copy of the production example with every
+placeholder CIDR/hostname replaced. Apply a change with:
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.6 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
-Use `--set` for a single scalar. For JSON-valued keys such as
-`lens.queryTokens` and `lens.otlpBindings`, use a values file: Helm's
-`--set` comma parsing and `--set-json` type coercion both mangle the JSON
-before the chart quotes it (§3.2).
+Use `--set` for a single scalar. For structured Lens telemetry, prefer a
+values file (§3).
 
 ## 1. Workspaces, projects, and roles
 
@@ -36,8 +44,10 @@ not run, create the first workspace, project, and role bindings yourself.
 With a bearer token from §1.1:
 
 ```sh
-# Default plain-HTTP ingress; use https:// behind TLS.
-CORE_URL=http://core.weftplane.local
+# Exposure is off by default; use your TLS Ingress/VirtualService origin when
+# enabled, or a port-forward/in-cluster URL otherwise (plain HTTP only when
+# ingress.allowPlaintext=true).
+CORE_URL=https://core.weftplane.example.com
 
 # 1. First workspace (platform-admin scope; the name must match
 #    ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])$).
@@ -54,9 +64,9 @@ curl -s -X POST "$CORE_URL/v1/workspaces/default/projects" \
 Workspaces are the tenancy boundary: role bindings, policy packs, budgets,
 and telemetry bindings all scope to one.
 
-Workspace administration is available in `wftctl` 1.0.8 through its `iam`
+Workspace administration is available in `wftctl` 1.0.9 through its `iam`
 command group (workspaces, projects, role bindings, service accounts, and
-API tokens), in the Console 1.0.9 admin surfaces, and through the Core REST
+API tokens), in the Console 1.0.10 admin surfaces, and through the Core REST
 API (all routes under `/v1`, authenticated with an API token or session).
 The REST patterns below are the canonical ones every install needs.
 
@@ -75,7 +85,7 @@ Redeem it with the CLI (recommended). Set the context first, then pipe the
 token to `login` so it never lands in argv or shell history:
 
 ```sh
-wftctl context set <ctx> server=http://core.weftplane.local workspace=default
+wftctl context set <ctx> server=https://core.weftplane.example.com workspace=default
 kubectl -n weftplane-system get secret weftplane-core-bootstrap \
   -o jsonpath='{.data.token}' | base64 -d | wftctl login --bootstrap-token
 wftctl whoami
@@ -85,8 +95,10 @@ wftctl whoami
 and a workspace-admin binding) and stores a refreshable session in the OS
 keyring.
 
-The Console's **Session pickup** accepts the same token (the umbrella enables
-pickup by default with `console.pickupDisabled="0"`):
+The Console's **Session pickup** accepts the same token. It is **disabled by
+default** (the Console chart's `pickupDisabled="1"`; the umbrella no longer
+overrides it); enable it explicitly with `console.pickupDisabled="0"` when you
+want browser pickup, including in dev:
 
 ```text
 POST /auth/session/pickup
@@ -110,11 +122,12 @@ the redirect URI, and onboarding a team are covered in
 
 Or redeem it over Core's REST API and receive a short-lived access token.
 On Core 1.0.6 and later this path provisions the default workspace, project,
-and admin binding too, unless you pass `"provision": false`. The default
-ingress is plain HTTP; use `https://` behind TLS:
+and admin binding too, unless you pass `"provision": false`. Use the scheme of
+your configured exposure (HTTPS when TLS is enabled; plain HTTP only with
+explicit `ingress.allowPlaintext=true`):
 
 ```sh
-CORE_URL=http://core.weftplane.local
+CORE_URL=https://core.weftplane.example.com
 # Read the token into a 0600 file and build the body from it, so it stays
 # out of argv and shell history:
 kubectl -n weftplane-system get secret weftplane-core-bootstrap \
@@ -129,11 +142,12 @@ rm -f boot-token.txt bootstrap.json
 
 To skip provisioning, add `"provision": false` to the JSON body. The returned
 access token is short-lived; export it as `$WFTCTL_TOKEN` for the REST calls
-below. (The Console's default origin is `http://console.weftplane.local` with
-plain-HTTP ingress and `console.cookieSecure="0"`,
-`console.csp.upgradeInsecureRequests=false`; for a TLS production posture set
-`ingress.tls.enabled=true`, `console.cookieSecure="1"`, and
-`console.csp.upgradeInsecureRequests=true`.)
+below. (The Console chart's secure defaults apply — `cookieSecure="1"` and CSP
+`upgradeInsecureRequests=true`, with pickup disabled. Set
+`console.console.url` to your public `https://` origin and register
+`<console.url>/auth/callback` with the IdP. Plain-HTTP dev installs must opt
+out explicitly with `console.cookieSecure="0"` and
+`console.csp.upgradeInsecureRequests=false`.)
 
 Create a service account, then issue it an API token (tokens carry
 mandatory expiry — default 90 days, capped at 365):
@@ -221,11 +235,12 @@ wftctl agent install --cluster <cluster-name> --namespace <ns>
 
 `agent install` installs the Agent chart with the hub endpoint, the platform
 CA, the egress CIDRs, and the credential StorageClass (`--name` is an alias
-for `--cluster`; `--chart-version` defaults to 1.0.3 in `wftctl` 1.0.8 — a
-known lag behind the current Agent chart 1.0.5 — so pass
-`--chart-version 1.0.5` for the current Agent chart release). If the bootstrap token
-was already burned (409), it rotates the token and continues, so
-register→install is safe. From a remote hub cluster it cannot derive the
+for `--cluster`; the CLI's next release defaults the
+`agent install --chart-version` flag to 1.0.6, matching the current Agent
+chart (released `wftctl` `v1.0.9` defaults 1.0.6; older `v1.0.8` defaulted 1.0.3;
+pass `--chart-version 1.0.6` explicitly when pinned to an older CLI). If the
+bootstrap token was already burned (409), it rotates the token and continues,
+so register→install is safe. From a remote hub cluster it cannot derive the
 management-plane CIDRs: pass `--platform-kubeconfig <path>` (or explicit
 `--hub-cidr`/`--apiserver-cidr`) and pre-stage the hub CA. `--rolebinding-namespaces`
 overrides the auto-detected `wp-*` namespaces; `--print` mints and stages
@@ -294,9 +309,9 @@ must implement:
    shared with the kadapter's Harness workload image and the sandbox lane
    (`operator.sandbox.enabled`), and is rotated together. The operator
    release publishes matching operator/agent-runtime/bundle-puller images at
-   `v1.0.5` (for example `ghcr.io/weftplane/bundle-puller:v1.0.5`); resolve
+   `v1.0.6` (for example `ghcr.io/weftplane/bundle-puller:v1.0.6`); resolve
    its index digest with
-   `docker buildx imagetools inspect ghcr.io/weftplane/bundle-puller:v1.0.5`
+   `docker buildx imagetools inspect ghcr.io/weftplane/bundle-puller:v1.0.6`
    and pin that digest.
 2. **Bootstrap descriptor.** The runtime receives its bootstrap bundle via
    the `KAGENT_BOOTSTRAP_JSON` environment variable — a descriptor carrying
@@ -322,55 +337,48 @@ kagent CLI or your own tooling, then point `operator.adapters.kagent` at it.
 
 ## 3. Lens telemetry
 
-### 3.1 OTLP trace ingest bindings
+The umbrella sets `lens.ingestToken.create: true`; the Lens chart owns the
+`lens-ingest-token` Secret and renders its keys (`token`, `otlp-bindings`,
+`query-tokens`, `cursor-key`, and — only when query is enabled —
+`lens-query-token`). Token values are reused across upgrades through `lookup`;
+to rotate, delete the Secret and run `helm upgrade` (this rotates all tokens
+and requires rolling Gateway/Console). The umbrella no longer creates or
+patches Lens token keys from the bootstrap hook.
 
-OTLP ingest is **fail-closed until you configure bindings** — a fresh
-install logs `OTLP disabled: no ingest bindings configured` and the
-Console's Lens pages stay empty (that is "no data", not an error; usage-v1
-ingest is live by default regardless).
+### 3.1 Structured telemetry values
 
-A binding says: a sender presenting `<token>` may ingest spans for cluster
-`<cluster-name>`, attributed to workspace `<workspace-uuid>`. In the umbrella
-the usage-ingest token is created by the secret-bootstrap hook
-(`lens-ingest-token`, key `token`). The Lens chart is installed with
-`lens.ingestToken.create=false`, so it does **not** render the Secret: to
-add bindings you must put the `otlp-bindings` key into that Secret yourself,
-and set `lens.otlpBindings` so the Deployment mounts it.
-
-Put the bindings JSON in a values file (Helm's `--set` comma parser corrupts
-it):
+Both telemetry capabilities are opt-in and closed by default:
 
 ```yaml
 # my-values.yaml
 lens:
-  otlpBindings: '[{"token":"<ingest-token>","cluster":"<cluster-name>","workspace_id":"<workspace-uuid>"}]'
+  telemetry:
+    otlp:
+      enabled: false        # enable OTLP trace ingest
+      token: ""             # empty generates/reuses the stored token
+      cluster: ""           # cluster name for spans
+      workspaceId: ""       # workspace UUID
+    query:
+      enabled: false        # enable the query API
+      token: ""             # empty generates/reuses the stored query token
+      class: human          # human | internal
+      scopes: [platform]    # platform | telemetry.admin | workspace:<uuid> | project:<uuid>
+      cursorKey: ""         # empty generates/reuses a >=32-char key
 ```
 
-```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
-  -n weftplane-system --reuse-values -f my-values.yaml
+Validation is fail-closed: enabling `telemetry.otlp` requires `cluster` and a
+UUID `workspaceId`; enabling `telemetry.query` requires a valid `class` and
+non-empty valid `scopes`, and rejects a `cursorKey` shorter than 32 chars when
+set. Legacy `lens.otlpBindings`, `lens.queryTokens`, and `lens.cursorKey` remain
+supported by the Lens chart but are mutually exclusive with the corresponding
+structured `telemetry.*.enabled` flag; the umbrella wires the structured
+values.
 
-# The chart mounts key `otlp-bindings` from lens-ingest-token; the hook does
-# not create that key, so add it (valid JSON, same value as above). Put the
-# merge patch in a 0600 file so the token stays out of argv and shell history:
-cat > lens-otlp-patch.json <<'EOF'
-{"stringData":{"otlp-bindings":"[{\"token\":\"<ingest-token>\",\"cluster\":\"<cluster-name>\",\"workspace_id\":\"<workspace-uuid>\"}]"}}
-EOF
-chmod 600 lens-otlp-patch.json
-kubectl -n weftplane-system patch secret lens-ingest-token \
-  --type merge --patch-file lens-otlp-patch.json
-rm -f lens-otlp-patch.json
-
-kubectl -n weftplane-system rollout restart deploy/weftplane-lens
-```
-
-- Use a dedicated long random token per binding (any string) — senders
-  present it as the bearer on OTLP requests. The shared usage-ingest token
-  in the same Secret (`token` key) is what the **Gateway** uses for usage
-  records; bindings are for OTLP senders such as agent instrumentation or
-  a collector.
-- The ingest listeners are `lens-ingest:4318` (OTLP/HTTP; `POST
-  /v1/traces`) and `4317` (OTLP/gRPC). A quick probe after configuring:
+- **OTLP ingest** is fail-closed until enabled — a fresh install logs
+  `OTLP disabled: no ingest bindings configured` and the Console's Lens pages
+  stay empty (that is "no data", not an error; usage-v1 ingest is live by
+  default regardless). The ingest listeners are `lens-ingest:4318` (OTLP/HTTP;
+  `POST /v1/traces`) and `4317` (OTLP/gRPC). A quick probe after configuring:
 
   ```sh
   kubectl -n weftplane-system port-forward svc/lens-ingest 4318:4318
@@ -379,64 +387,49 @@ kubectl -n weftplane-system rollout restart deploy/weftplane-lens
     --data-binary @test-traces.otlp.json     # 200 = binding accepted
   ```
 
-- Changing bindings is a Secret-key change under an unchanged Deployment
-  spec — restart the Lens pods afterwards or the new binding set is not
-  picked up (see [Administration](administration.md)).
+  The shared usage-ingest token (`token` key) is what the **Gateway** uses for
+  usage records (`gateway.lens.ingestTokenSecret: lens-ingest-token`); OTLP
+  bindings are for senders such as agent instrumentation or a collector.
 
-### 3.2 Query tokens (Console integration)
+- **Query API** opens only when `lens.telemetry.query.enabled=true`. The token
+  grammar fails closed at Lens load: `class` is `human` (bearer callers such as
+  the Console backend) or `internal` (non-human/service callers, token-gated
+  and plaintext in-cluster — mTLS wiring for this class is not implemented in
+  the Lens chart), and each scope is `platform`, `telemetry.admin`,
+  `workspace:{uuid}`, or `project:{uuid}` — a bare `*` is rejected.
 
-The 9443 query API opens only when **both** `lens.queryTokens` (JSON array
-of `{"token","class","scopes"}`) and `lens.cursorKey` (≥ 32 chars) are set.
-The token grammar fails closed at Lens load: `class` is `human` (bearer
-callers such as the Console's backend) or `internal` (non-human/service
-callers, token-gated and plaintext in-cluster — mTLS wiring for this class
-is not implemented in Lens 1.0.2), and each scope is `platform`,
-`workspace:{uuid}`, or `project:{uuid}` — a bare `*` is rejected.
+### 3.2 Console query wiring
 
-As with OTLP bindings, the umbrella installs Lens with
-`lens.ingestToken.create=false`, so the chart does not render the Secret's
-`query-tokens` and `cursor-key` keys. Use a values file and add both keys to
+With query enabled, wire the Console to the Lens query API. The query token
+lives in the `lens-query-token` key that the Lens chart renders in
 `lens-ingest-token`:
 
 ```yaml
-# my-values.yaml
-lens:
-  queryTokens: '[{"token":"<query-token>","class":"human","scopes":["platform"]}]'
-  cursorKey: "<32+-char-random>"
+console:
+  lens:
+    queryUrl: http://lens-api:9443
+    queryTokenSecret: lens-ingest-token
+    queryTokenKey: lens-query-token
+    egressNamespace: ""   # empty falls back to the release namespace
 ```
 
-```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
-  -n weftplane-system --reuse-values -f my-values.yaml
+The umbrella validates `console.lens.queryUrl`, `queryTokenSecret ==
+lens.ingestToken.name`, and `queryTokenKey == lens-query-token` when both Lens
+query and Console are enabled. `console.lens.egressNamespace` defaults to `""`,
+which falls back to the release namespace; set it only when Lens runs
+elsewhere. The token stays in the Console backend; the SPA never sees it.
 
-cat > lens-query-patch.json <<'EOF'
-{"stringData":{"query-tokens":"[{\"token\":\"<query-token>\",\"class\":\"human\",\"scopes\":[\"platform\"]}]","cursor-key":"<32+-char-random>"}}
-EOF
-chmod 600 lens-query-patch.json
-kubectl -n weftplane-system patch secret lens-ingest-token \
-  --type merge --patch-file lens-query-patch.json
-rm -f lens-query-patch.json
+### 3.3 Upgrade/adoption note
 
-kubectl -n weftplane-system rollout restart deploy/weftplane-lens
-```
-
-Do **not** pass these through `--set` or `--set-json`: the chart quotes the
-value as a string, and Helm's comma/type parsing turns it into invalid JSON
-or a Go map representation.
-
-The Console's Lens integration needs one platform-scope query token. Point
-the Console at the query API and give it a Secret carrying that token under
-the key `lens-query-token` (the chart's default `console.lens.queryTokenKey`):
-
-```sh
---set console.lens.queryUrl=http://lens-api:9443 \
---set console.lens.queryTokenSecret=lens-query-token \
---set console.lens.egressNamespace=weftplane-system
-```
-
-`console.lens.egressNamespace` defaults to `lens` in the Console chart, so
-set it to the release namespace or the Console→Lens NetworkPolicy blocks the
-query path. The token stays in the Console backend; the SPA never sees it.
+Existing clusters where the umbrella's bootstrap hook previously created
+`lens-ingest-token` (including only the `token` key) must adopt the Secret
+into Helm ownership/metadata before upgrading to this chart — labels
+`app.kubernetes.io/managed-by: Helm`, annotations
+`meta.helm.sh/release-name`, `meta.helm.sh/release-namespace`, or Helm 4
+`--take-ownership` — so the Lens chart can manage it. Do **not** delete it:
+delete+recreate rotates tokens. Changing token values is still a Secret update
+under an unchanged Deployment spec; restart Lens (or let the chart's telemetry
+checksum roll it) so pods pick up new values ([Administration](administration.md)).
 
 ## 4. Gate policy
 
@@ -447,15 +440,15 @@ standalone `none` mode runs no policy evaluation — an explicit trade-off).
 Two validating webhooks are in play: the Operator's schema webhook (the
 umbrella sets `operator.webhook.enabled=true`; the Operator chart's own
 default is `false`) validates CR schema and pinning only and does **not**
-evaluate policy; Gate's policy webhook (gate chart
-1.0.3+, wired by the umbrella through the hook-created serving secret)
+evaluate policy; Gate's policy webhook (Gate chart 1.0.7+, with its own
+chart-managed webhook certificate `weftplane-gate-webhook-cert` on port 9444)
 evaluates policy and denies fail-closed at the API boundary. Both are
 described in §4.3.
 
 ### 4.1 Policy packs
 
 Gate loads policy packs at startup from a JSON array of
-`{"name", "mode", "rules": [...]}`. Gate chart 1.0.7 renders inline
+`{"name", "mode", "rules": [...]}`. Gate chart 1.0.8 renders inline
 `gate.policyPacks` as a ConfigMap named `gate-packs` (key `packs.json`),
 mounts it at `/etc/weftplane-gate/policies`, and sets
 `GATE_POLICIES_FILE=/etc/weftplane-gate/policies/packs.json`; the umbrella
@@ -478,7 +471,7 @@ gate:
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.6 \
   -n weftplane-system --reuse-values -f my-values.yaml
 ```
 
@@ -534,34 +527,45 @@ roots before turning on signature modes.
 ### 4.3 Where policy attaches
 
 - **Admission (operator schema webhook)**: the Operator's validating
-  webhook (operator chart 1.0.5; the umbrella sets
+  webhook (operator chart 1.0.6; the umbrella sets
   `operator.webhook.enabled=true`, the chart default is `false`)
-  covers **eight** of the nine `agents.weftplane.io` kinds (`sandboxruns` is
-  not gated), excludes `weftplane-system` and the operator release namespace,
+  covers **six** of the nine `agents.weftplane.io` kinds (`agentpolicies`,
+  `agentfleets`, and `sandboxruns` are not gated), excludes `weftplane-system` and the operator release namespace,
   and validates CR schema, digest pinning, referentials, and
   placeholder/variable consistency. `failurePolicy` defaults to `Fail`.
   It does **not** evaluate policy.
-- **Admission (Gate policy webhook)**: gate chart 1.0.3+ ships
-  `weftplane-gate-policy.weftplane.io` (`webhook.enabled=true` +
-  `gate.tls.secretName` — the umbrella wires `gate-serving-tls`),
-  matching CREATE/UPDATE on `agentreleases`, `agentdefinitions`, and
-  `mcpartifacts` in all namespaces, `failurePolicy: Fail`, and
-  `sideEffects: NoneOnDryRun` (gate 1.0.4+). It evaluates policy and denies
-  fail-closed at the API boundary — the object is never created. Gate
-  resolves the admission identity through Core
-  (`iam.k8s_identity_mappings`): an unmapped principal is denied
-  `gate.baseline.identity-mapped` (see [Installation](installation.md)),
-  and absent a matching allow policy the denial is
-  `gate.baseline.default-deny` (packs, §4.1). The denial message shape
-  names the failing rule: `denied by baseline: …` (or `policy-pending:
-  denied by baseline: …` while a publish record is pending),
-  `denied by policy: gate.baseline.default-deny (no matching policy for
-  this action)`, or `denied by policy: <rule ids>` for a pack rule
-  denial. Gate <= 1.0.2 ships no such webhook, so writes are accepted
-  but never evaluated. Gate's NetworkPolicy (`gate.networkPolicy.enabled=true`)
-  admits the apiserver to port 9443 from `gate.networkPolicy.apiserverIngressCIDR`,
-  which defaults to all sources — pin it to your control-plane CIDR in
-  production.
+- **Admission (Gate policy webhook)**: Gate chart 1.0.7+ ships
+  `weftplane-gate-policy.weftplane.io` (`webhook.enabled=true`; the chart
+  manages its dedicated webhook serving cert as the
+  `weftplane-gate-webhook-cert` Secret, mounts it at
+  `/etc/weftplane-gate/webhook-tls`, serves webhooks on port 9444, and renders
+  the `caBundle` into the ValidatingWebhookConfiguration; the umbrella's
+  `gate-serving-tls` remains the API serving certificate). It matches
+  CREATE/UPDATE on `agentreleases`, `agentdefinitions`, and `mcpartifacts` in
+  all namespaces, `failurePolicy: Fail`, and `sideEffects: NoneOnDryRun`
+  (gate 1.0.4+). It evaluates policy and denies fail-closed at the API
+  boundary — the object is never created. Gate resolves the admission
+  identity through Core (`iam.k8s_identity_mappings`): an unmapped principal
+  is denied `gate.baseline.identity-mapped` (see
+  [Installation](installation.md)), and absent a matching allow policy the
+  denial is `gate.baseline.default-deny` (packs, §4.1). The denial message
+  shape names the failing rule: `denied by baseline: …` (or `policy-pending:
+  denied by baseline: …` while a publish record is pending), `denied by
+  policy: gate.baseline.default-deny (no matching policy for this action)`,
+  or `denied by policy: <rule ids>` for a pack rule denial. Gate <= 1.0.2
+  ships no such webhook, so writes are accepted but never evaluated. Gate's
+  NetworkPolicy is fail-closed: `gate.networkPolicy.apiserverIngressCIDRs`
+  (default `[]`) and `opsIngressCIDRs` (default `[]`) admit the apiserver/ops
+  CIDRs on 9443/8081 (9444 for the webhook listener);
+  `allowReleaseNamespace` defaults true; `allowedPeerNamespaces`,
+  `apiserverPodPorts` (default `[]`), `allowEgressCIDRs` (default `[]`), and
+  `egressAllowAny` (default false) are opt-in. Render fails when
+  `allowEgressCIDRs` is empty and `egressAllowAny` is false, or (while
+  `gate.webhook.enabled`, default true) when `apiserverIngressCIDRs` is empty
+  and `apiserverIngressAllowAny` is false. Each catch-all CIDR requires its
+  owning boolean opt-in (`apiserverIngressAllowAny`, `opsIngressAllowAny`,
+  `egressAllowAny`; real booleans, not strings). Pin concrete CIDRs in the
+  production example.
 - **Core enforcement-presence probe (§7.9)**: Core **always** lists the
   ValidatingWebhookConfigurations and requires one with `failurePolicy:
   Fail` covering `agentreleases` CREATE/UPDATE; only the reachability leg
@@ -611,8 +615,8 @@ roots before turning on signature modes.
 ## 5. Gateway runtime
 
 - **Provider keys** live in dedicated Secrets named
-  `wp-{workspace}-{provider}` in the `gateway.keysNamespace` (default
-  `weftplane-keys`), labeled `weftplane.io/gateway-credential` and
+  `wp-{workspace}-{provider}` in the `gateway.keysNamespace` (the umbrella
+  sets `weftplane-system`), labeled `weftplane.io/gateway-credential` and
   `workspace-id`. The Gateway reads them at request time; rotating a key
   is a Secret update. A fresh install starts with none — add provider keys
   before runs can infer.
@@ -624,24 +628,29 @@ roots before turning on signature modes.
   (defaults: 600 model req/workspace, 120/release, 400k tokens/min, 10
   concurrent/release, 200/workspace, 300 MCP req/workspace, 60/release,
   120 A2A req/workspace, 30 token exchanges/caller). The MCP and A2A defaults
-  apply to the live A2A/MCP routes in Gateway 1.0.2.
+  apply to the live A2A/MCP routes in Gateway 1.0.3.
 - **Body capture** is off by default (`gateway.bodyCaptureDefault=false`) —
   request/response bodies may contain prompts and tool output; enable
   deliberately, per route.
-- **Egress** is governed by the Gateway's NetworkPolicy, which allows **any**
-  destination on port 443 whenever `gateway.providerEgress` is non-empty. The
-  `providerEgress` list (default: the major model-provider API hosts) is
-  informational — it documents the intended provider endpoints for air-gap
-  mirroring; it is **not** an enforcement allowlist. The umbrella sets
-  `gateway.networkPolicy.apiserverPodPorts: [6443]` and pins its destinations
-  with `gateway.networkPolicy.apiserverPodCIDRs: [0.0.0.0/0]` (one `ipBlock`
-  per CIDR, IPv4 or IPv6), rendered only when `leaseKeys.secretName` is set,
-  so post-DNAT CNIs (Calico/Canal Service `:443` → node `:6443`) reach the
-  apiserver. `[0.0.0.0/0]` is an explicit any-destination opt-in — pin it to
-  the cluster's node/pod CIDR(s) in production. The gateway chart fails
-  render if `apiserverPodPorts` is non-empty and `apiserverPodCIDRs` is empty;
-  `apiserverPodPorts: []` opts out on CNIs that preserve 443. Restrict egress
-  with an upstream egress proxy or a cluster-level policy.
+- **Egress** is fail-closed by default. `gateway.providerEgress` defaults to
+  `[]`; when non-empty, the Gateway NetworkPolicy opens port 443 only to
+  `gateway.providerEgressCIDRs` (one `ipBlock` per CIDR) or, with explicit
+  `gateway.providerEgressAllowAny: true`, to any destination on 443. A
+  non-empty `providerEgress` with neither CIDRs nor the allow-any opt-in fails
+  render; catch-all CIDRs are rejected unless `providerEgressAllowAny=true`
+  (a real boolean). Gateway render also requires an apiserver destination:
+  `gateway.networkPolicy.apiServerCIDR` or `apiserverPodCIDRs` must be
+  non-empty (`apiserverAllowAny` only permits catch-all entries and does not
+  satisfy this requirement). The umbrella leaves
+  `gateway.networkPolicy.apiserverPodPorts: []`, `apiserverPodCIDRs: []`, and
+  `apiServerCIDR: ""` by default. For post-DNAT CNIs (Calico/Canal Service
+  `:443` → node `:6443`), set `apiserverPodPorts: [6443]` and pin
+  `apiserverPodCIDRs`; the chart fails render if ports are non-empty while
+  CIDRs are empty. `apiServerCIDR` is the pre-DNAT option rendered only when
+  `leaseKeys.secretName` and the CIDR are set. Catch-all entries in either
+  key require `gateway.networkPolicy.apiserverAllowAny=true`. See the
+  production example for pinned CIDRs; restrict egress further with an
+  upstream egress proxy or a cluster-level policy.
 - **Internal URLs must carry schemes.** A schemeless `gate.url`
   (`host:9443`) parses without error but every policy fetch dies
   client-side with zero logs — always write `https://…` (see
@@ -653,10 +662,14 @@ roots before turning on signature modes.
   internal 9443 listener is mTLS-only and gets its server cert and client CA
   from the bootstrap hook (`gateway-internal-tls` +
   `gateway-internal-client-ca`). The agent-facing 8443 listener is plaintext
-  in-cluster by default (`gateway.agentTls.secretName=""`); the umbrella's
-  Ingress terminates TLS for external callers. Set
-  `gateway.agentTls.secretName` to a serving secret if you need TLS on 8443
-  directly; nginx/ALB presets then switch the Gateway backend to `HTTPS`, while
-  with istio you must add a DestinationRule (`trafficPolicy.tls.mode: SIMPLE`,
-  with SNI/caCertificates as appropriate) for the Gateway Service — the same
-  requirement as Studio, and the chart does not render one.
+  in-cluster by default (`gateway.agentTls.secretName=""`); when ingress is
+  enabled and exposes Gateway, the umbrella **requires**
+  `gateway.agentTls.secretName` (a TLS Secret for 8443) unless you explicitly
+  set `ingress.allowPlaintext=true`. nginx/ALB presets then switch the Gateway
+  backend to `HTTPS`; when `ingress.className=istio` the umbrella renders the
+  Gateway `DestinationRule` itself (`trafficPolicy.tls.mode: SIMPLE` with
+  `caCertificates` from `ingress.istio.caCertificates`, no
+  `insecureSkipVerify`) — as it does for Studio (always TLS) and a TLS-enabled
+  Registry (`registry.tls.secretRef`). The Istio `VirtualService` and
+  `DestinationRule` are rendered in-chart; the cluster's Istio Gateway itself
+  is not.

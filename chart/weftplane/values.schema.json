@@ -1,0 +1,349 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weftplane.io/charts/weftplane/values.schema.json",
+  "title": "Weftplane umbrella chart values",
+  "description": "Permissive schema for umbrella-owned wiring; component values pass through to each subchart and are validated by that subchart and by templates/validate.yaml.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "postgresql": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "repository": { "type": "string" },
+            "tag": { "type": "string" },
+            "digest": { "type": "string" },
+            "pullPolicy": { "type": "string" }
+          }
+        },
+        "auth": { "type": "object", "additionalProperties": true },
+        "service": { "type": "object", "additionalProperties": true },
+        "persistence": { "type": "object", "additionalProperties": true },
+        "resources": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "externalDatabase": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "type": "string" },
+        "port": { "type": "integer" },
+        "database": { "type": "string" },
+        "sslmode": { "type": "string" },
+        "adminSecret": { "type": "string" },
+        "adminUsernameKey": { "type": "string" },
+        "adminPasswordKey": { "type": "string" }
+      }
+    },
+    "bootstrap": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "secretBootstrap": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "kubectlImage": { "type": "string" },
+            "opensslImage": { "type": "string" },
+            "caValidityDays": { "type": "integer" },
+            "certValidityDays": { "type": "integer" },
+            "platformCASecret": { "type": "string" }
+          }
+        },
+        "databaseBootstrap": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "postgresImage": { "type": "string" },
+            "kubectlImage": { "type": "string" },
+            "timeoutSeconds": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "core": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "config": { "type": "object", "additionalProperties": true },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "egress": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "allowedPeers": { "type": "array", "description": "Trusted raw NetworkPolicyPeer list; no CIDR validation" },
+                "allowedCIDRs": { "type": "array" },
+                "allowAny": { "type": "boolean", "description": "Opt-in permitting catch-all (/0) egress CIDRs" }
+              }
+            },
+            "ingress": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "publicCIDRs": { "type": "array", "description": "Catch-all CIDRs rejected outright (no opt-in)" },
+                "agentCIDRs": { "type": "array", "description": "Catch-all CIDRs rejected outright (no opt-in)" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "apiserverIngressCIDRs": { "type": "array" },
+            "apiserverIngressAllowAny": { "type": "boolean" },
+            "opsIngressCIDRs": { "type": "array" },
+            "opsIngressAllowAny": { "type": "boolean" },
+            "allowReleaseNamespace": { "type": "boolean" },
+            "allowedPeerNamespaces": { "type": "array" },
+            "registryPodPorts": { "type": "array" },
+            "apiserverPodPorts": { "type": "array" },
+            "allowEgressCIDRs": { "type": "array" },
+            "egressAllowAny": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "gateway": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "agentTls": { "type": "object", "additionalProperties": true },
+        "providerEgress": { "type": "array" },
+        "providerEgressCIDRs": { "type": "array" },
+        "providerEgressAllowAny": { "type": "boolean" },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "apiserverPodPorts": { "type": "array" },
+            "apiserverPodCIDRs": { "type": "array" },
+            "apiServerCIDR": { "type": "string" },
+            "apiserverAllowAny": { "type": "boolean", "description": "Opt-in permitting catch-all (/0) entries in apiServerCIDR/apiserverPodCIDRs; does not satisfy the required-destination check" }
+          }
+        }
+      }
+    },
+    "lens": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingestToken": { "type": "object", "additionalProperties": true },
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "otlp": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "token": { "type": "string" },
+                "cluster": { "type": "string" },
+                "workspaceId": { "type": "string" }
+              }
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "token": { "type": "string" },
+                "class": { "type": "string" },
+                "scopes": { "type": "array" },
+                "cursorKey": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "registry": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "backend": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "kind": { "type": "string" },
+            "url": { "type": "string" }
+          }
+        },
+        "embedded": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "image": { "type": "object", "additionalProperties": true },
+            "persistence": { "type": "object", "additionalProperties": true },
+            "resources": { "type": "object", "additionalProperties": true }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "secretRef": { "type": "string", "description": "When set, Registry serves HTTPS; nginx/ALB presets add backend-protocol: HTTPS and Istio renders a TLS DestinationRule" }
+          }
+        }
+      }
+    },
+    "console": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "console": { "type": "object", "additionalProperties": true },
+        "idp": { "type": "object", "additionalProperties": true },
+        "lens": { "type": "object", "additionalProperties": true },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "idpNamespace": { "type": "string" },
+            "idpPort": { "type": "integer" },
+            "idpCIDR": { "type": "array" },
+            "idpAllowAny": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "fleet": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "coreNamespace": { "type": "string" },
+            "allowEgressCIDRs": { "type": "array" },
+            "allowAnyEgress": { "type": "boolean" },
+            "apiserverPodPorts": { "type": "array" }
+          }
+        }
+      }
+    },
+    "operator": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "allowEgressCIDRs": { "type": "array" },
+            "allowAnyEgress": { "type": "boolean" },
+            "apiserverIngressCIDRs": { "type": "array" },
+            "allowAnyApiserverIngress": { "type": "boolean" },
+            "registryPodPort": { "type": "integer" },
+            "apiserverPodPorts": { "type": "array" }
+          }
+        }
+      }
+    },
+    "studio": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "databaseCIDR": { "type": "string" },
+            "databaseCIDRs": { "type": "array" },
+            "databaseAllowAny": { "type": "boolean", "description": "Opt-in permitting catch-all (/0) database CIDRs" },
+            "probeCIDR": { "type": "string" },
+            "probeAllowAny": { "type": "boolean", "description": "Opt-in permitting a catch-all (/0) probe CIDR" },
+            "corePodLabels": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Pod labels selecting Core pods for Studio egress peers (umbrella override: app.kubernetes.io/name: core)" },
+            "gatewayPodLabels": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Pod labels selecting Gateway pods for Studio egress peers (umbrella override: app.kubernetes.io/name: gateway)" },
+            "lensPodLabels": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Pod labels selecting Lens pods for Studio egress peers (umbrella override: app.kubernetes.io/name: lens)" },
+            "allowedPeerNamespaces": { "type": "array" },
+            "platformNamespaces": { "type": "array" }
+          }
+        }
+      }
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object", "additionalProperties": true },
+        "domain": { "type": "string" },
+        "allowPlaintext": { "type": "boolean" },
+        "tls": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "secretName": { "type": "string" }
+          }
+        },
+        "certManager": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "clusterIssuer": { "type": "string" }
+          }
+        },
+        "istio": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "gatewayName": { "type": "string" },
+            "gatewayNamespace": { "type": "string" },
+            "caCertificates": { "type": "string" }
+          }
+        },
+        "networkPolicy": {
+          "type": "object",
+          "additionalProperties": true,
+          "properties": {
+            "allowController": { "type": "boolean" },
+            "controllerNamespace": { "type": "string" },
+            "controllerCIDR": { "type": "string" }
+          }
+        },
+        "hosts": { "type": "object", "additionalProperties": true },
+        "services": { "type": "object", "additionalProperties": true }
+      }
+    }
+  }
+}

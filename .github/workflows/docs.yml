@@ -7,19 +7,41 @@ on:
       - 'docs/**'
       - 'mkdocs.yml'
       - '.github/workflows/docs.yml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - '.github/workflows/docs.yml'
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: github-pages
-  cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install mkdocs
+        run: pip install --disable-pip-version-check 'mkdocs==1.6.1' 'mkdocs-material==9.8.3' 'pymdown-extensions==13.1.2'
+      - name: Build site
+        run: mkdocs build --strict --site-dir site
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -31,7 +53,7 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install mkdocs
-        run: pip install 'mkdocs==1.6.1' 'mkdocs-material==9.8.3' 'pymdown-extensions==13.1.2'
+        run: pip install --disable-pip-version-check 'mkdocs==1.6.1' 'mkdocs-material==9.8.3' 'pymdown-extensions==13.1.2'
       - name: Build site
         run: mkdocs build --strict --site-dir site
       - name: Configure Pages

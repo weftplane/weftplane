@@ -58,7 +58,7 @@ group membership is replaced with the claim's set at session creation.
 
 Many IdPs only emit `groups` when the client asks for the `groups` scope
 (Dex does; Keycloak does when the mapper lives on a scope named `groups`).
-The Console requests `openid profile email groups`. `wftctl` 1.0.8 requests
+The Console requests `openid profile email groups`. `wftctl` 1.0.9 requests
 `groups` only when the issuer's discovery document advertises it (device flow
 and `--browser` PKCE), so group bindings apply to CLI sessions on IdPs that
 offer the scope; issuers without it behave as before.
@@ -396,14 +396,22 @@ bootstrap-token and API-token auth keep working.
 | `console.idp.tokenUrl` | BFF-facing token endpoint (server-side exchange). |
 | `console.idp.clientId` | Public client id registered with the IdP. Default `wftctl`, matching the CLI so one client serves both. |
 | `console.console.url` | Public Console origin; the IdP redirect URI must be exactly `<console.url>/auth/callback`. |
-| `console.networkPolicy.idpNamespace` | Namespace of an in-cluster IdP for the Console's egress policy. Empty = any destination (public IdP). |
+| `console.networkPolicy.idpNamespace` | Namespace of an in-cluster IdP for the Console's egress policy. Fail-closed: when empty, set `idpCIDR`; otherwise the render fails. |
+| `console.networkPolicy.idpCIDR` | External IdP CIDR allowlist for Console egress. Catch-all CIDRs are rejected unless `idpAllowAny=true`. |
+| `console.networkPolicy.idpAllowAny` | Explicit opt-in to any IdP destination (for IdPs with unpinned egress IPs). Default `false`. |
 | `console.networkPolicy.idpPort` | IdP port for the egress policy. Default `443`; use `8080` for an in-cluster Keycloak or `5556` for Dex. |
-| `console.cookieSecure` / `console.csp.upgradeInsecureRequests` | Set `"1"` / `true` behind TLS. |
+| `console.cookieSecure` / `console.csp.upgradeInsecureRequests` | Console chart defaults are secure (`"1"` / `true`); keep them behind TLS. Plain-HTTP dev installs must opt out explicitly. |
 
 A partial `console.idp` configuration fails the render: setting
 `authorizeUrl` without `tokenUrl` and `clientId`, or without
 `core.config.idpIssuer`, aborts `helm install`/`upgrade` with an actionable
-message.
+message. Enabling Console SSO also requires an IdP egress source
+(`idpNamespace`, `idpCIDR`, or explicit `idpAllowAny=true`) unless
+`console.networkPolicy.profile=open`. `idpAllowAny` must be a real YAML
+boolean; a catch-all `idpCIDR` is rejected unless it is true. The umbrella
+also fails a plain default render until the required component NetworkPolicy
+CIDR keys are supplied via a values file (see
+[Installation §3](installation.md#3-one-command-install)).
 
 ### 4.2 Issuer reachability
 
@@ -436,11 +444,13 @@ fetches time out even though DNS resolves.
 ### 4.3 Redirect URI
 
 Register exactly `<console.url>/auth/callback` with the IdP — for example
-`http://console.weftplane.local/auth/callback`. A trailing slash, a different
-port, or a different scheme is a different URI and the IdP will refuse the
-authorization request. If `console.url` is the default
-`http://console.weftplane.local`, register that; if you change the Ingress
-host or enable TLS, update `console.url` and re-register the redirect URI.
+`https://console.weftplane.example.com/auth/callback` (or
+`http://console.weftplane.local/auth/callback` for a plain-HTTP dev install).
+A trailing slash, a different port, or a different scheme is a different URI
+and the IdP will refuse the authorization request. The umbrella's
+`console.console.url` defaults to `https://console.weftplane.local`; register
+exactly the URL you set, and update it and re-register the redirect URI when
+you change the Ingress host, scheme, or TLS.
 
 ### 4.4 Audience semantics
 
@@ -464,17 +474,19 @@ they agree.
 
 ### 4.5 TLS and cookies
 
-The umbrella's Console defaults (`cookieSecure="0"`, CSP upgrade off) are for
-the plain-HTTP quickstart. Behind TLS, set `ingress.tls.enabled=true`,
-`console.cookieSecure="1"`, and `console.csp.upgradeInsecureRequests=true`,
-and use an `https://` `console.url` with a matching `https://` redirect URI.
+The umbrella no longer overrides Console security settings; the Console
+chart's secure defaults apply (`cookieSecure="1"`, CSP
+`upgradeInsecureRequests=true`, bootstrap-token pickup disabled). Behind TLS,
+use an `https://` `console.url` with a matching `https://` redirect URI. Only
+for a plain-HTTP dev install opt out explicitly with
+`console.cookieSecure="0"` and `console.csp.upgradeInsecureRequests=false`.
 
 ### 4.6 The CLI client id
 
 `wftctl` always uses the fixed public client id `wftctl`; it is not
 configurable. Register that client (or share one public client id as above)
 with the IdP. The IdP must advertise a `device_authorization_endpoint` for the
-default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.8 requests
+default flow; otherwise use `wftctl login --browser`. `wftctl` 1.0.9 requests
 the `groups` scope only when the issuer's discovery advertises it, so IdP group
 bindings apply to CLI sessions where the scope exists. CLIs 1.0.0–1.0.4 request
 `openid offline_access` and do not request `groups`.
@@ -497,7 +509,7 @@ scope, and the umbrella's issuer/endpoint values. There is no
 Weftplane-specific Keycloak code or plugin. The example below uses realm
 `homelab` and issuer `https://keycloak.example.com/realms/homelab`.
 
-Validated against Keycloak 26.8.2 with Core 1.0.7: Console
+Validated against Keycloak 26.8.2 with Core 1.0.11: Console
 authorization-code + PKCE, CLI device flow with PKCE, just-in-time user
 provisioning, and `groups` sync all work against an unmodified realm.
 
@@ -513,8 +525,9 @@ It serves both Console SSO and the CLI, whose client id is fixed:
   on both the authorization-code and device authorization requests; CLI
   builds from 1.0.7 send it automatically (see §4.6).
 - **Valid redirect URIs:** exactly `<console.url>/auth/callback` — for
-  example `http://console.weftplane.local/auth/callback`. The device flow
-  uses no redirect URI, so no extra entry is needed.
+  example `https://console.weftplane.example.com/auth/callback` (or
+  `http://console.weftplane.local/auth/callback` for a plain-HTTP dev
+  install). The device flow uses no redirect URI, so no extra entry is needed.
 - **Audience:** leave the default. Keycloak's ID token `aud` contains the
   client id, so `core.config.idpAudience: wftctl` matches.
 
@@ -543,21 +556,23 @@ core:
     idpAudience: wftctl
 console:
   console:
-    url: http://console.weftplane.local
+    url: https://console.weftplane.example.com   # match ingress/TLS
   idp:
     authorizeUrl: https://keycloak.example.com/realms/homelab/protocol/openid-connect/auth
     tokenUrl: https://keycloak.example.com/realms/homelab/protocol/openid-connect/token
     clientId: wftctl
   networkPolicy:
-    idpNamespace: ""   # empty = any destination (public IdP)
+    # Public IdP: pin its egress CIDRs. Use idpAllowAny: true only when the
+    # IdP's addresses cannot be pinned.
+    idpCIDR: [203.0.113.0/24]
     idpPort: 443
 ```
 
 For an in-cluster Keycloak, set `idpNamespace: keycloak` and `idpPort:
-8080` instead.
+8080` instead (and drop `idpCIDR`).
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.6 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
@@ -593,7 +608,7 @@ with `502 idp-exchange-failed` and Core's JWKS fetch times out.
 
 ### 5.3 First sign-in and admin grant
 
-Open `http://console.weftplane.local`, choose **Sign in with SSO**, and log
+Open your Console origin (`https://console.weftplane.example.com` above; use `http://console.weftplane.local` only for a plain-HTTP dev install with explicit overrides), choose **Sign in with SSO**, and log
 in with a Keycloak user. The first sign-in JIT-provisions the Core user; it
 starts with no platform privileges. If the user is in a Keycloak group and
 the `groups` scope is assigned, Core creates the matching `source: oidc`
@@ -787,18 +802,20 @@ core:
     idpAudience: wftctl
 console:
   console:
-    url: http://console.weftplane.local
+    url: https://console.weftplane.example.com
   idp:
-    authorizeUrl: http://dex.weftplane.local/dex/auth
-    tokenUrl: http://dex.weftplane.local/dex/token
+    authorizeUrl: https://dex.weftplane.local/dex/auth
+    tokenUrl: https://dex.weftplane.local/dex/token
     clientId: wftctl
   networkPolicy:
-    idpNamespace: ""   # the BFF reaches the ingress, not a Dex pod
-    idpPort: 80
+    # Lab-only opt-in: the BFF reaches the Dex ingress, not a Dex pod.
+    # Pin idpCIDR to the ingress/LB source CIDRs instead if they are stable.
+    idpAllowAny: true
+    idpPort: 443
 ```
 
 ```sh
-helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.5 \
+helm upgrade weftplane oci://ghcr.io/weftplane/weftplane --version 1.2.6 \
   -n weftplane-system --reuse-values -f sso-values.yaml
 ```
 
@@ -811,12 +828,12 @@ ship a `hostAliases` value; use the cluster's DNS configuration.
 The Dex password DB is keyed by email: the login form field is
 `admin@weftplane.local`. Dex v2.45.0+ emits `staticPasswords[].groups` when
 the client requests the `groups` scope; the Console requests
-`openid profile email groups`, and `wftctl` 1.0.8 requests it when discovery
+`openid profile email groups`, and `wftctl` 1.0.9 requests it when discovery
 advertises it. The Core bindings example in §5.3 applies unchanged.
 
 ```sh
-wftctl context set weftplane server=http://core.weftplane.local \
-  workspace=default issuer=http://dex.weftplane.local/dex
+wftctl context set weftplane server=https://core.weftplane.example.com \
+  workspace=default issuer=https://dex.weftplane.local/dex
 wftctl login
 wftctl whoami
 ```
@@ -827,9 +844,11 @@ wftctl whoami
 Check that the Console sees its IdP configuration:
 
 ```sh
-curl -s -H 'x-weftplane-console: 1' http://console.weftplane.local/auth/config
-# {"idpEnabled":true,"pickupEnabled":true,"client":"console"}
+curl -s -H 'x-weftplane-console: 1' https://console.weftplane.example.com/auth/config
+# {"idpEnabled":true,"pickupEnabled":false,"client":"console"}
 ```
+(Use your Console origin; bootstrap-token pickup reports `pickupEnabled: true`
+only when you explicitly set `console.pickupDisabled="0"`.)
 
 `idpEnabled` is true only when `console.idp.authorizeUrl`, `console.idp.tokenUrl`,
 and `console.idp.clientId` are all set **and** `console.console.url` is
@@ -863,9 +882,11 @@ wftctl whoami
 | `your session was revoked (refresh token reuse detected)` | Parallel processes raced a refresh. Log in again; do not run authenticated CLI commands concurrently. |
 | Console SSO enabled but bootstrap pickup still needed | The bootstrap token remains valid for CLI/API first-run even when Console SSO is on. Redeem it through one path only. |
 
-The Console's **Session pickup** form (bootstrap token) remains available
-whenever `console.pickupDisabled="0"`, including alongside SSO. It is the
-first-run path for a platform with no users yet.
+The Console's **Session pickup** form (bootstrap token) is disabled by default
+(the Console chart's `pickupDisabled="1"`; the umbrella no longer overrides it).
+Enable it explicitly with `console.pickupDisabled="0"` when needed, including
+alongside SSO. The CLI bootstrap-token login and raw REST redemption always
+remain available as the first-run path for a platform with no users yet.
 
 ## 8. Security notes
 

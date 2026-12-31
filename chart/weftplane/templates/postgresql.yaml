@@ -1,5 +1,11 @@
 {{- if .Values.postgresql.enabled }}
 {{- $pg := .Values.postgresql }}
+{{- $imgDigest := trim (default "" $pg.image.digest) }}
+{{- if and $imgDigest (not (regexMatch "^sha256:[a-f0-9]{64}$" $imgDigest)) }}
+{{- fail (printf "weftplane umbrella: postgresql.image.digest must be an empty string or a sha256:<64 hex> digest, got %q" $imgDigest) }}
+{{- end }}
+{{- $imgRef := printf "%s:%s" $pg.image.repository $pg.image.tag }}
+{{- if $imgDigest }}{{- $imgRef = printf "%s@%s" $imgRef $imgDigest }}{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -46,7 +52,7 @@ spec:
         runAsGroup: 999
       containers:
         - name: postgres
-          image: "{{ $pg.image.repository }}:{{ $pg.image.tag }}"
+          image: {{ $imgRef | quote }}
           imagePullPolicy: {{ $pg.image.pullPolicy }}
           ports:
             - name: postgres

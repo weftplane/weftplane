@@ -1,3 +1,251 @@
+# weftplane (umbrella) — v1.2.6
+
+Released 2026-12-31. Umbrella chart simplification and hardening train: fail-closed NetworkPolicy defaults and strict CIDR validation across components, chart-owned embedded OCI registry (weftplane-oci) with its own NetworkPolicy, Gate self-managed webhook TLS, digest-pinned images and optional image.digest, and the shared component-release.yml workflow. Ships Core 1.0.11, Gate 1.0.8, Gateway 1.0.3, Lens 1.0.3, Registry 1.0.4, Console 1.0.10, Fleet 1.0.6 (agent chart 1.0.6), Operator 1.0.6, Studio 1.0.4 as an OCI dependency, and `wftctl` 1.0.9.
+
+## Breaking changes (upgrading from 1.2.5)
+
+- **A plain default render now fails by design.** `helm template`, `helm lint`,
+  `helm install`, and `helm upgrade` with no values file fail at render with an
+  actionable error naming the missing NetworkPolicy CIDR keys. Supply
+  cluster-specific values with `-f` — copy
+  `chart/weftplane/examples/values-production.yaml` and replace its placeholder
+  CIDRs/hostnames. Required per enabled component: Gate
+  `networkPolicy.allowEgressCIDRs` (or `egressAllowAny`) and webhook
+  `apiserverIngressCIDRs` (or `apiserverIngressAllowAny`); Operator
+  `allowEgressCIDRs`/`allowAnyEgress` and webhook
+  `apiserverIngressCIDRs`/`allowAnyApiserverIngress`; Gateway
+  `networkPolicy.apiServerCIDR` and/or `apiserverPodCIDRs`; Fleet
+  `allowEgressCIDRs`/`allowAnyEgress`; Core `egress.allowedCIDRs` or
+  `allowedPeers` (or `egress.allowAny`); Studio
+  `databaseCIDR`/`databaseCIDRs` and `probeCIDR`; Console SSO IdP source;
+  Ingress TLS plus controller source.
+- **Strict CIDR validation and catch-all gating.** Every CIDR is validated
+  strictly (IPv4 4 octets 0–255 prefix 0–32; IPv6 hex groups, at most one `::`,
+  prefix 0–128; no whitespace/zone). A catch-all (`/0`) CIDR is rejected
+  unless the owning boolean opt-in is true:
+  `gate.networkPolicy.apiserverIngressAllowAny`,
+  `gate.networkPolicy.opsIngressAllowAny`, `gate.networkPolicy.egressAllowAny`,
+  `operator.networkPolicy.allowAnyApiserverIngress`,
+  `operator.networkPolicy.allowAnyEgress`, `gateway.providerEgressAllowAny`,
+  `gateway.networkPolicy.apiserverAllowAny`,
+  `core.networkPolicy.egress.allowAny`, `fleet.networkPolicy.allowAnyEgress`,
+  `console.networkPolicy.idpAllowAny`,
+  `studio.networkPolicy.databaseAllowAny`,
+  `studio.networkPolicy.probeAllowAny`. Opt-ins must be real YAML booleans
+  (`kindIs "bool"`); strings such as `"true"` are rejected. Core
+  `ingress.publicCIDRs` and `agentCIDRs` reject catch-all outright (no opt-in).
+- **NetworkPolicy key renames and new requirements.** Old singular Gate and
+  Operator keys are ignored by the new subcharts (they silently stop
+  configuring NetworkPolicies): gate `apiserverIngressCIDR` →
+  `apiserverIngressCIDRs` + `apiserverIngressAllowAny`; `opsIngressCIDR` →
+  `opsIngressCIDRs` + `opsIngressAllowAny`; `allowEgressCIDR` →
+  `allowEgressCIDRs` + `egressAllowAny`; operator `allowEgressCIDR` →
+  `allowEgressCIDRs` + `allowAnyEgress`; `apiserverIngressCIDR` →
+  `apiserverIngressCIDRs` + `allowAnyApiserverIngress`. Gateway provider egress
+  no longer allows any `:443` implicitly: require `providerEgressCIDRs` or
+  `providerEgressAllowAny` when `providerEgress` is non-empty; Gateway
+  apiserver destination requires `apiServerCIDR` and/or specific
+  `apiserverPodCIDRs` (optional `apiserverAllowAny` only permits catch-all
+  entries). Studio adds `databaseAllowAny`/`probeAllowAny`; Fleet requires
+  `allowEgressCIDRs`/`allowAnyEgress`; Console adds `idpCIDR`/`idpAllowAny`;
+  Core adds `egress.allowedCIDRs`/raw `egress.allowedPeers` (or `allowAny`) and
+  validates ingress `publicCIDRs`/`agentCIDRs` (catch-all rejected outright).
+- **Upgrade/adoption steps.** `lens-ingest-token` created by an old hook lacks
+  Helm ownership — adopt (`--take-ownership` or ownership annotations) or the
+  upgrade conflicts; never delete it (rotates `token`, `otlp-bindings`,
+  `query-tokens`, `cursor-key`, `lens-query-token`). Gate's new chart-owned
+  VWC `weftplane-gate-policy.weftplane.io` (caBundle, port 9444,
+  `failurePolicy: Fail`) must be adopted or deleted before upgrade; new
+  admissions fail closed during rollout until new Gate pods serve `:9444`.
+  Registry chart `weftplane-oci` takeover is conflict-free for the same
+  release name/namespace; its PVC carries `helm.sh/resource-policy: keep`.
+  Full table and before/after example: Installation
+  `#upgrading-from-125`.
+
+## Added
+
+- **Shared component release workflow.** `.github/workflows/component-release.yml`
+  is now the `workflow_call` reusable release workflow for the component
+  repositories (core, gate, gateway, lens, registry, operator, fleet, console,
+  studio, umbrella). It first requires a successful `ci.yml` push run on `main`
+  for the tagged commit (fails closed on a failed run or a 45-minute timeout),
+  then guards the release tag against each chart's `Chart.yaml`
+  version (and `Chart.lock` dependency consistency when `deps: true`), builds
+  and pushes images with keyless cosign signing plus SPDX JSON SBOM and
+  SLSA-lite provenance attestations (verified in-workflow), publishes keyless
+  cosign-signed OCI charts, and creates a GitHub release with the chart packages
+  attached. Component `release.yml` files are thin callers SHA-pinned to the
+  `release-actions-v1` commit (`478230ffa4bb145b304f2a75dc31d07c06441251`;
+  annotated tag `release-actions-v1` points to it) with a matching
+  `reusable_ref`; `weftplane-cli` keeps its GoReleaser pipeline as the
+  documented exception. Supply-chain docs now describe this model and note that
+  previously published artifacts are not retroactively signed.
+
+## Changed
+
+- **Thin values + production example.** `chart/weftplane/values.yaml` now
+  carries umbrella-owned wiring only; cluster-specific production overrides
+  live in `chart/weftplane/examples/values-production.yaml`. The example uses
+  RFC 5737 documentation placeholders labeled as placeholders to replace —
+  `192.0.2.0/24` (node/pod CIDR), `198.51.100.0/24` (kube-apiserver Service
+  VIP and controller/LB CIDR), `203.0.113.0/24` (external IdP/provider/LB
+  CIDR) — replacing the old real-looking `10.42.0.0/16`/`10.43.0.0/16`
+  values; it renders as-is with `helm template … -f`. The example's Console
+  IdP egress now pins `console.networkPolicy.idpCIDR: ["203.0.113.0/24"]`
+  (matching the external IdP URLs; `idpNamespace: keycloak` removed), and the
+  digest comment notes the Registry chart intentionally renders
+  `repository:tag@digest` while the digest still wins. Added a permissive
+  draft-07 `chart/weftplane/values.schema.json` (now including
+  `gateway.networkPolicy.apiserverAllowAny`,
+  `studio.networkPolicy.databaseAllowAny`/`probeAllowAny`, and the Studio
+  label-map keys) to catch wrong types early.
+- **Fail-closed defaults and render-time validation.** Exposure is off by
+  default (`ingress.enabled=false`). Enabling Ingress requires TLS (or an
+  explicit dev-only `ingress.allowPlaintext=true`), an explicit controller
+  source (`networkPolicy.allowController=true` plus `controllerNamespace`
+  and/or non-catch-all `controllerCIDR`), and `gateway.agentTls.secretName`
+  when Gateway is exposed. Console defaults are secure (`cookieSecure: "1"`,
+  CSP upgrade on, `pickupDisabled: "1"`; insecure overrides removed).
+  `gateway.keysNamespace` defaults to `weftplane-system`. `gateway.providerEgress`,
+  `gateway.apiserverPodPorts`/`apiserverPodCIDRs`, and component CIDR lists
+  default empty, `apiServerCIDR` is empty, and catch-all CIDRs are rejected
+  unless the matching `*AllowAny` opt-in is set. Required destinations now
+  fail the render when missing: Gate egress and (with webhook enabled)
+  apiserver ingress; Operator egress and (with webhook enabled) apiserver
+  ingress; Gateway apiserver destination (`apiServerCIDR` and/or
+  `apiserverPodCIDRs`; `apiserverAllowAny` does not satisfy it); Fleet egress;
+  Core egress (`allowedCIDRs` or `allowedPeers` or `allowAny`). Studio
+  requires explicit database/probe CIDRs. Console IdP egress is fail-closed
+  (`idpNamespace`, `idpCIDR`, or `idpAllowAny`). All checks live in
+  `templates/validate.yaml`; the shared `weftplane.cidrList` helper validates
+  CIDR syntax strictly (IPv4/IPv6, no whitespace/zone, prefix bounds) and
+  `weftplane.optBool` requires real booleans.
+- **Registry TLS backend annotation.** When `registry.tls.secretRef` is set,
+  the nginx Ingress preset adds `backend-protocol: HTTPS` alongside
+  `proxy-body-size: "0"` (user annotations still win); the ALB preset sets
+  `backend-protocol: HTTPS` for Registry; Istio exposure renders the Registry
+  TLS `DestinationRule` (unchanged). Docs mention the HTTPS backend.
+- **Studio is an OCI dependency.** Removed the vendored
+  `chart/weftplane/charts/weftplane-studio/` directory; `Chart.yaml` now
+  depends on `oci://ghcr.io/weftplane/weftplane-studio` version 1.0.3 (alias
+  `studio`, condition `studio.enabled`). Studio's NetworkPolicy matches
+  Core/Gateway/Lens by pod-label maps; the umbrella sets
+  `studio.networkPolicy.corePodLabels`/`gatewayPodLabels`/`lensPodLabels` to
+  the subchart-aliased labels (`app.kubernetes.io/name: core` / `gateway` /
+  `lens`), replacing the deleted additive `studio-egress-access.yaml`
+  supplement. Studio 1.0.3 requires Core 1.0.10+.
+- **Hooks hardened.** Added a Pod/container securityContext (non-root,
+  read-only rootfs, dropped capabilities), digest-pinned default hook and
+  Postgres images (`bootstrap.*` image refs are used verbatim and not
+  format-validated; `postgresql.image.digest` is validated at render), and
+  reduced RBAC: name-scoped Secret `get` (covering all six component DSN
+  Secrets), unscoped `create` (Kubernetes cannot name-scope create), removed
+  patch/delete and gate-vwc-only permissions.
+- **Gate webhook cert self-managed.** Deleted
+  `templates/gate-vwc-cabundle.yaml` and removed its hook; Gate chart 1.0.7
+  owns `weftplane-gate-webhook-cert`, port 9444, and the VWC `caBundle`
+  (`weftplane-gate-policy.weftplane.io`). `gate-serving-tls` remains the API
+  serving cert. Upgrading an older release requires adopting the VWC
+  (`--take-ownership` or ownership annotations) or deleting it; the webhook's
+  `failurePolicy: Fail` denies new admissions during rollout until new Gate
+  pods serve `:9444`.
+- **Lens structured telemetry.** `lens.ingestToken.create: true`; the Lens
+  chart owns and renders `lens-ingest-token`. Removed Lens token creation
+  from the secret-bootstrap hook. Added structured `lens.telemetry.otlp.*`
+  and `lens.telemetry.query.*` wiring (validation for cluster/workspace UUID,
+  scopes, class, cursor key) and Console query wiring
+  (`console.lens.queryUrl`/`queryTokenSecret`/`queryTokenKey`/`egressNamespace`,
+  empty falling back to the release namespace). Docs include the
+  migration/adoption note (adopt, never delete, the Secret).
+- **Registry embedded wiring.** Removed the umbrella `oci-registry.yaml`
+  template and top-level `ociRegistry` values; wired `registry.embedded.*`
+  and `registry.backend.url` to preserve the `weftplane-oci` resource names.
+  The Registry chart renders `weftplane-oci` Service/Deployment/PVC; the PVC
+  carries `helm.sh/resource-policy: keep`. Same release name/namespace takes
+  over existing Helm-owned objects without conflict; a different
+  release/namespace must adopt them first. Docs include the adoption note
+  (adopt, never delete, the PVC). When embedded and
+  `registry.networkPolicy.enabled` are true the Registry chart also renders
+  `weftplane-registry-oci-networkpolicy` (registry pod plus
+  `registry.networkPolicy.ociIngressPeers` on TCP 5000; DNS-only egress),
+  additive to the umbrella's `<release>-oci-networkpolicy`. The Registry
+  chart's NetworkPolicy default egress allows DNS, Postgres, the embedded
+  OCI registry, and external TCP/443; narrow `registry.networkPolicy.egress`
+  in production. The Operator's metrics/probe ingress rule is intentionally
+  open to any source (kubelet probes/scrapes);
+  `core.networkPolicy.egress.allowedPeers` is a trusted raw
+  `NetworkPolicyPeer` list with no CIDR validation.
+- **Datastore NetworkPolicies and egress wiring.** Added default-deny
+  datastore NetworkPolicies (Postgres 5432 and embedded OCI registry 5000),
+  Core egress wiring, and aligned component NetworkPolicy keys/defaults;
+  documented additive-policy requirements for cross-namespace probes/pullers.
+- **In-chart Istio exposure.** When `ingress.className == "istio"` the chart
+  renders VirtualService + DestinationRule (no Kubernetes Ingress). Values
+  under `ingress.istio.*` (`gatewayName`, `gatewayNamespace`,
+  `caCertificates`); TLS `SIMPLE` with `caCertificates`/SNI and no
+  `insecureSkipVerify`; `attempts: 0` retries for Core, Gateway, and Studio.
+  Additive ingress-access NetworkPolicy wired and fail-closed. Docs note
+  `ingress.istio.caCertificates` must point to a CA certificate actually
+  mounted in the ingressgateway pod (e.g. Secret
+  `istio-ingressgateway-ca-certs` at
+  `/etc/istio/ingressgateway-ca-certs/ca.crt`); the chart cannot create it,
+  and installations without a TLS-terminating backend do not need it.
+- **CI hardening.** `.github/workflows/ci.yml` pins actions/tools and adds
+  schema validation, `helm lint` and render with the production example
+  (asserting Studio resources render), a negative test asserting a plain
+  default render fails with missing-CIDR errors, an Istio render (example +
+  Istio overlay), drift checks, kubeconform against the example render, and
+  fail-closed smoke checks (including null-`networkPolicy.enabled` negatives),
+  and an escape-hatch render asserting the disabled NetworkPolicies are
+  absent; `.github/workflows/release.yml` passes the example
+  values to lint/render; `.github/workflows/docs.yml` builds docs strictly on
+  PRs and deploys on main with pinned actions. `component-release.yml` gained
+  a `ci-gate` job that requires a successful `ci.yml` push run on `main` for
+  the tagged commit before publishing, and component `release.yml` callers
+  grant `actions: read` for it.
+- **Docs truth and single-source versions.** Installation §1.1 is the single
+  source of the current chart/version set; refreshed Studio (OCI chart 1.0.3,
+  no vendored copy, Core 1.0.10+), Gate webhook cert/9444, Lens structured
+  telemetry, registry embedded, fail-closed exposure/validation, adoption, and
+  CI descriptions across README, chart README, and docs. Added Installation
+  `#upgrading-from-125` (key renames, required values, before/after example,
+  Lens Secret/Gate VWC/OCI adoption). Corrected Chart.lock claims (`Chart.lock`
+  pins dependency chart versions and OCI provenance digests of chart
+  artifacts; container image digests are pinned by chart defaults where
+  shipped or by component `image.digest` values when set), Studio
+  non-vendoring claims, and stale `wftctl` `1.0.3` references. CLI version
+  references now name released `wftctl` 1.0.8 as current, with the
+  release-state note that the CLI's next release defaults
+  `agent install --chart-version` to the current Agent chart 1.0.5
+  (working-tree change; released `v1.0.8` still defaulted `1.0.3`), and that
+  users pinned to released `v1.0.8` or older CLIs must pass
+  `--chart-version 1.0.5` explicitly. Signing/SBOM claims were updated to match the shared release workflow (previously published artifacts are not retroactively signed).
+- **Null-safe NetworkPolicy booleans.** `networkPolicy.enabled` for gate,
+  operator, gateway, fleet, core, studio, console, registry, and lens must be
+  a real boolean in each component chart (umbrella `validate.yaml` enforces
+  it for gate, operator, gateway, fleet, core, studio, and console; registry
+  is also checked by the umbrella registry-ingress rule when that ingress is
+  enabled): a null value (`enabled: null` or `--set-json ...=null`) or other
+  non-boolean fails the render instead of silently dropping the NetworkPolicy
+  (Helm does not enforce `values.schema.json` `type: boolean` for null). The
+  shared `weftplane.npEnabled` helper in `_bootstrap.tpl` drives
+  `validate.yaml` and the additive ingress-access rules.
+- **DB-bootstrap Role reads all DSN Secrets.** The hook Role's name-scoped
+  `get` lists the Postgres admin DSN Secret (`weftplane-postgres-auth`) plus
+  `weftplane-core-db`, `gate-db`, `gateway-db-creds`, `lens-db`,
+  `registry-db`, and `studio-db` unconditionally so a disabled component's
+  existing Secret cannot 403 and trigger a password rotation; the hook still
+  creates Secrets only for enabled components.
+- **Console stable fullname default.** The Console chart defaults
+  `fullnameOverride: weftplane-console` so Deployment, Service, and
+  NetworkPolicy keep the stable `weftplane-console` names under any release
+  name (the umbrella Ingress backend and cross-chart references assume them).
+- **Registry embedded OCI NetworkPolicy.** The Registry chart renders
+  `weftplane-registry-oci-networkpolicy` when embedded and
+  `registry.networkPolicy.enabled` are true (registry pod plus
+  `registry.networkPolicy.ociIngressPeers` on TCP 5000; DNS-only egress);
+  the umbrella's `<release>-oci-networkpolicy` stays additive.
+
 # weftplane (umbrella) — v1.2.5
 
 Released 2026-12-30. Feature and hardening train across the platform: Core

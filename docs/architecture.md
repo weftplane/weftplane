@@ -20,7 +20,7 @@ The full normative record — the interface contract index and the decision log 
 | Platform engineer | Installs Weftplane, registers clusters, writes policies, manages RBAC. |
 | Agent operator | Deploys releases, approves changes, scales/rollbacks, reads Lens dashboards. |
 | CI/CD system | Uses the CLI and REST APIs non-interactively (service accounts). |
-| Agent (runtime) | Calls Gateway for model traffic (MCP and A2A routes are served by Gateway 1.0.2); emits OTel telemetry to Lens. |
+| Agent (runtime) | Calls Gateway for model traffic (MCP and A2A routes are served by Gateway 1.0.3); emits OTel telemetry to Lens. |
 | Auditor / security team | Reads immutable audit log, Gate decisions, verification reports. |
 | Community contributor | Contributes to one component repository against published contracts. |
 
@@ -134,18 +134,18 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | **Operator** | [weftplane-operator](https://github.com/weftplane/weftplane-operator) | CRDs + controllers; runtime adapters (kagent first); renders runtime resources | CRD schemas, adapter interface |
 | **Gate** | [weftplane-gate](https://github.com/weftplane/weftplane-gate) | Policy engine (CEL), approval workflows, admission webhooks, audit log | Policy API, webhook contract, audit schema |
 | **Fleet** | [weftplane-fleet](https://github.com/weftplane/weftplane-fleet) | Cluster registry, placement, staged rollouts with abort; publishes the Weft Agent chart | Fleet API |
-| **Gateway** | [weftplane-gateway](https://github.com/weftplane/weftplane-gateway) | Model routing (provider keys, budgets, fallback); MCP gateway and A2A v0.3.0 endpoint (Gateway 1.0.2) | Model routing API; MCP proxy contract and A2A |
+| **Gateway** | [weftplane-gateway](https://github.com/weftplane/weftplane-gateway) | Model routing (provider keys, budgets, fallback); MCP gateway and A2A v0.3.0 endpoint (Gateway 1.0.3) | Model routing API; MCP proxy contract and A2A |
 | **Lens** | [weftplane-lens](https://github.com/weftplane/weftplane-lens) | OTel/usage ingestion, token/cost store, query API | OTel semantic conventions for agents, Lens query API |
 | **Console** | [weftplane-console](https://github.com/weftplane/weftplane-console) | Web UI: catalog, deployments, policies, approvals, observability dashboards | Consumes REST APIs only |
 | **CLI** | [weftplane-cli](https://github.com/weftplane/weftplane-cli) | `wftctl` binary; full platform surface; CI-friendly | CLI command contract |
-| **Studio** | [weftplane-studio](https://github.com/weftplane/weftplane-studio) (public) | Agent composition, eval harness, test runs via Gateway sandboxes | Chart 1.0.3 published to GHCR and vendored verbatim in the umbrella; image v1.0.3 |
-| **Umbrella** | [weftplane](https://github.com/weftplane/weftplane) | Brand, docs site, umbrella Helm chart (the supported one-command install), community files, release orchestration | Install experience |
+| **Studio** | [weftplane-studio](https://github.com/weftplane/weftplane-studio) (public) | Agent composition, eval harness, test runs via Gateway sandboxes | OCI dependency chart 1.0.4 (alias `studio`, no vendored copy); image v1.0.4; requires Core 1.0.10+ |
+| **Umbrella** | [weftplane](https://github.com/weftplane/weftplane) | Brand, docs site, umbrella Helm chart (the supported one-command install), community files, release orchestration | Thin wiring values + production example (RFC 5737 placeholders) + `values.schema.json` + fail-closed validation; a plain default render fails until required NetworkPolicy CIDRs are supplied; Ingress/Istio exposure off by default; embedded OCI datastore resources rendered by the Registry chart; Install experience |
 
 ## Request paths
 
 1. **Control path (humans/CI):** Console/CLI → Core REST API → Core dispatches to Registry/Gate/Fleet/Lens internal APIs → responses. Console never talks to Kubernetes directly.
 2. **Reconcile path:** CRD write (Core/GitOps/CLI) → kube-apiserver admission (Gate's policy webhook on gate >= 1.0.3 evaluates policy; the operator's schema webhook validates schema/pinning only) → Operator controllers → Gate evaluation (`PolicyCompliant` stamped on the CR status by Gate's condition writer **after** admission) → runtime adapter → runtime CRs (kagent) → Kubernetes workloads.
-3. **Data path (agents):** agent pod → Gateway (model routing; MCP proxy and A2A v0.3.0 endpoint in Gateway 1.0.2) → external providers/servers. Telemetry: agent → OTel collector → Lens.
+3. **Data path (agents):** agent pod → Gateway (model routing; MCP proxy and A2A v0.3.0 endpoint in Gateway 1.0.3) → external providers/servers. Telemetry: agent → OTel collector → Lens.
 4. **Cluster path:** Weft Agent → single outbound TLS connection to **Core's agent hub (port 9443)** → desired state down; status, health, lightweight metrics up.
 
 ## Layering rules
@@ -159,6 +159,7 @@ Status conventions for all CRs: `observedGeneration`, `conditions[]` (Type: `Rea
 | Topology | Components | Use |
 |---|---|---|
 | **T0 — Local** | kind cluster via the umbrella repo's [`deploy/local`](https://github.com/weftplane/weftplane/tree/main/deploy/local) dev environment (`make local-up`): per-repo charts plus hermetic dev datastores (Postgres, ClickHouse, local OCI registry) | Development, demos, CI |
+| **Exposure** | Ingress or Istio VirtualService/DestinationRule (charted), off by default; fail-closed TLS/controller validation; Istio TLS backends need `ingress.istio.caCertificates` mounted in the ingressgateway pod | Production and lab; local port-forward needs none |
 | **T1 — Single cluster** | All components in one cluster (`weftplane-system` ns); agents may run in the same cluster | Small teams, evaluation, single-cluster prod |
 | **T2 — Management + workload clusters** | T1 management plane; workload clusters run Operator + Weft Agent + kagent only | Standard enterprise topology |
 | **T3 — Split data plane** | T2 plus externalized Postgres/OCI (managed services) | Enterprise at scale |

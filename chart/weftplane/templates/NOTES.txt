@@ -1,43 +1,99 @@
+{{- $secure := or .Values.ingress.tls.enabled .Values.ingress.certManager.enabled -}}
+{{- $scheme := "http" -}}
+{{- if $secure }}{{- $scheme = "https" -}}{{- end }}
 Weftplane is being installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
 
-One-command install (for reference):
+Install — copy chart/weftplane/examples/values-production.yaml, replace every
+documentation placeholder CIDR/hostname/Secret name with your cluster's real
+values, then:
   helm install {{ .Release.Name }} oci://ghcr.io/weftplane/weftplane \
-    -n {{ .Release.Namespace }} --create-namespace
-  (the documented default namespace is weftplane-system)
-  Do not add --wait to a first install: the workloads mount DSN Secrets that
-  the post-install db-bootstrap hook creates, so --wait would time out first.
+    -n {{ .Release.Namespace }} --create-namespace -f values-production.yaml
+  (the documented default namespace is weftplane-system.)
+The umbrella values are fail-closed: a plain `helm install` with no values file
+fails at render time with an error naming the missing CIDR keys. At minimum
+supply:
+  - gate.networkPolicy.apiserverIngressCIDRs (required while gate.webhook.enabled)
+    and gate.networkPolicy.allowEgressCIDRs
+  - operator.networkPolicy.apiserverIngressCIDRs (required while
+    operator.webhook.enabled) and operator.networkPolicy.allowEgressCIDRs
+  - gateway.networkPolicy.apiServerCIDR and/or apiserverPodCIDRs
+  - fleet.networkPolicy.allowEgressCIDRs
+  - core.networkPolicy.egress.allowedCIDRs or allowedPeers (or egress.allowAny)
+  - studio.networkPolicy.databaseCIDR/databaseCIDRs and probeCIDR when
+    studio.enabled=true
+  - console.networkPolicy.idpNamespace/idpCIDR or idpAllowAny when Console SSO
+    is enabled
+  - ingress TLS plus ingress.networkPolicy.controllerNamespace/controllerCIDR
+    and allowController when ingress.enabled=true
+The example pins specific RFC 5737 ranges; replace them all. Catch-all (/0)
+CIDRs are rejected unless the component's explicit allowAny flag is true
+(gate.networkPolicy.apiserverIngressAllowAny / opsIngressAllowAny /
+egressAllowAny; operator.networkPolicy.allowAnyApiserverIngress / allowAnyEgress;
+gateway.providerEgressAllowAny / networkPolicy.apiserverAllowAny;
+core.networkPolicy.egress.allowAny; fleet.networkPolicy.allowAnyEgress;
+console.networkPolicy.idpAllowAny; studio.networkPolicy.databaseAllowAny /
+probeAllowAny).
+Do not add --wait to a first install: the workloads mount DSN Secrets that
+the post-install db-bootstrap hook creates, so --wait would time out first.
 {{- if .Values.ingress.enabled }}
 
 Exposed hosts (Ingress class: {{ .Values.ingress.className | default "cluster default" }}; domain: {{ .Values.ingress.domain }}):
 {{- if .Values.console.enabled }}
-  Console:  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.console | default (printf "console.%s" .Values.ingress.domain) }}
+  Console:  {{ $scheme }}://{{ .Values.ingress.hosts.console | default (printf "console.%s" .Values.ingress.domain) }}
 {{- end }}
 {{- if .Values.core.enabled }}
-  Core:     http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.core | default (printf "core.%s" .Values.ingress.domain) }}
+  Core:     {{ $scheme }}://{{ .Values.ingress.hosts.core | default (printf "core.%s" .Values.ingress.domain) }}
 {{- end }}
 {{- if and .Values.registry.enabled (dig "services" "registry" "enabled" false .Values.ingress) }}
-  Registry: http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.registry | default (printf "registry.%s" .Values.ingress.domain) }} (unauthenticated API)
+  Registry: {{ $scheme }}://{{ .Values.ingress.hosts.registry | default (printf "registry.%s" .Values.ingress.domain) }} (unauthenticated API)
 {{- end }}
 {{- if .Values.gateway.enabled }}
-  Gateway:  http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.gateway | default (printf "gateway.%s" .Values.ingress.domain) }}
+  Gateway:  {{ $scheme }}://{{ .Values.ingress.hosts.gateway | default (printf "gateway.%s" .Values.ingress.domain) }}
 {{- end }}
 {{- if .Values.studio.enabled }}
-  Studio:   http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.studio | default (printf "studio.%s" .Values.ingress.domain) }}
+  Studio:   {{ $scheme }}://{{ .Values.ingress.hosts.studio | default (printf "studio.%s" .Values.ingress.domain) }}
 {{- end }}
-{{- if not .Values.ingress.tls.enabled }}
+{{- if not $secure }}
 
-WARNING: ingress.tls.enabled=false, so every exposed host above is served over
-plaintext HTTP. This is a development posture. Before exposing the platform
-beyond localhost, set ingress.tls.enabled=true with a TLS secret (or
-cert-manager) and set console.cookieSecure=1.
+WARNING: ingress.allowPlaintext=true and no TLS is configured, so every exposed
+host above is served over plaintext HTTP. This is a development-only posture.
+Set ingress.tls.enabled=true with ingress.tls.secretName (or
+ingress.certManager.enabled=true with ingress.certManager.clusterIssuer) and
+remove ingress.allowPlaintext before exposing the platform beyond localhost.
+{{- end }}
+{{- if eq (.Values.ingress.className | default "") "istio" }}
+  Istio exposure: VirtualService (and DestinationRule for TLS backends) objects
+  are rendered instead of Ingress objects; ingressgateway {{ .Values.ingress.istio.gatewayNamespace }}/{{ .Values.ingress.istio.gatewayName }}.
+  Istio CA prerequisite: any TLS-terminating backend (Studio, Gateway with
+  agentTls, Registry with registry.tls.secretRef) is verified against
+  ingress.istio.caCertificates — a CA file path that must already be mounted
+  in the ingressgateway pod (e.g. Secret istio-ingressgateway-ca-certs at
+  /etc/istio/ingressgateway-ca-certs/ca.crt). The chart cannot create or mount
+  it; install without TLS-terminating backends when no such CA exists.
 {{- end }}
 {{- else }}
 
-Ingress is disabled. Reach components through the per-component Services in the
-release namespace (console: weftplane-console:80, core: weftplane-core:8081,
-registry: weftplane-registry:8080, gateway: weftplane-gateway:8443), or port-forward:
+Ingress is disabled (the fail-closed default). Reach components through the
+per-component Services in the release namespace (console: weftplane-console:80,
+core: weftplane-core:8081, registry: weftplane-registry:8080,
+gateway: weftplane-gateway:8443), or port-forward:
   kubectl -n {{ .Release.Namespace }} port-forward svc/weftplane-console 8080:80
+To expose components set ingress.enabled=true with TLS and an explicit
+ingress.networkPolicy.controllerNamespace/controllerCIDR plus
+ingress.networkPolicy.allowController=true.
 {{- end }}
+
+Gate admission webhook (default gate.webhook.enabled=true): the Gate subchart
+owns ValidatingWebhookConfiguration weftplane-gate-policy.weftplane.io, served
+by the dedicated HTTPS webhook listener on port 9444 (gate.webhook.port) and
+backed by a chart-managed cert Secret (default weftplane-gate-webhook-cert).
+The 9443 listener remains the mTLS API surface; the 9443 cert-less /admission
+path is refused while the 9444 listener is active. On upgrade from a
+9443-only release, old Gate pods do not listen on 9444 and failurePolicy=Fail,
+so matched writes are denied until the new Gate pods are Ready — plan the
+cutover and verify the new pods serve 9444 first. If an older umbrella hook
+created lens-ingest-token without Helm ownership metadata, adopt it
+(--take-ownership on Helm 4 or ownership annotations) before upgrading.
 
 Bootstrap token — Core mints it once on first start. It is single-use and
 expires 24 hours after minting:
@@ -55,8 +111,10 @@ OIDC / SSO is enabled:
 {{- else if .Values.console.enabled }}
 
   Console SSO is not configured. Enable it by setting console.idp.authorizeUrl,
-  console.idp.tokenUrl, and console.idp.clientId; for an in-cluster IdP also set
-  console.networkPolicy.idpNamespace and console.networkPolicy.idpPort.
+  console.idp.tokenUrl, and console.idp.clientId; wire the Console NetworkPolicy
+  IdP egress with console.networkPolicy.idpNamespace (in-cluster IdP),
+  console.networkPolicy.idpCIDR (external IdP CIDRs), or an explicit
+  console.networkPolicy.idpAllowAny=true.
 {{- end }}
 
   The CLI always presents client id `wftctl`; register that public client
@@ -75,15 +133,17 @@ API-token auth still work.
   To enable Console SSO, set core.config.idpIssuer and core.config.idpAudience,
   plus console.idp.authorizeUrl, console.idp.tokenUrl, and console.idp.clientId.
   The Console's registered redirect URI must be
-  {{ .Values.console.console.url }}/auth/callback. For an in-cluster IdP also set
-  console.networkPolicy.idpNamespace and console.networkPolicy.idpPort.
+  {{ .Values.console.console.url }}/auth/callback. Wire the Console NetworkPolicy
+  IdP egress with console.networkPolicy.idpNamespace (in-cluster IdP),
+  console.networkPolicy.idpCIDR (external IdP CIDRs), or an explicit
+  console.networkPolicy.idpAllowAny=true.
 {{- end }}
 {{- end }}
 
 First run — CLI (recommended):
 {{- if .Values.ingress.enabled }}
   1. Point wftctl at Core and choose the default workspace:
-       wftctl context set <ctx> server=http{{ if .Values.ingress.tls.enabled }}s{{ end }}://{{ .Values.ingress.hosts.core | default (printf "core.%s" .Values.ingress.domain) }} workspace=default
+       wftctl context set <ctx> server={{ $scheme }}://{{ .Values.ingress.hosts.core | default (printf "core.%s" .Values.ingress.domain) }} workspace=default
 {{- else }}
   1. Forward Core's API port and point wftctl at it:
        kubectl -n {{ .Release.Namespace }} port-forward svc/weftplane-core 8081:8081
@@ -137,13 +197,53 @@ Workload clusters (Agent):
 
 Studio:
 {{- if .Values.studio.enabled }}
-  Studio is enabled and exposed at the studio host above. Its credential
+  Studio is enabled{{ if and .Values.ingress.enabled (dig "services" "studio" "enabled" true .Values.ingress) }} and exposed at the studio host above{{ end }}. Its credential
   provisioning (service principal) requires the first-run admin created above.
 {{- else }}
-  Studio is disabled by default. After the first-run admin is set up, enable it with:
+  Studio is disabled by default. After the first-run admin is set up, enable it
+  with explicit Studio NetworkPolicy CIDRs (replace the placeholder CIDRs with
+  the cluster's Postgres pod CIDR and node/control-plane probe CIDR):
     helm upgrade {{ .Release.Name }} oci://ghcr.io/weftplane/weftplane --version {{ .Chart.Version }} \
-      -n {{ .Release.Namespace }} --reuse-values --set studio.enabled=true
+      -n {{ .Release.Namespace }} --reuse-values \
+      --set studio.enabled=true \
+      --set studio.networkPolicy.databaseCIDR=<postgres-cidr> \
+      --set studio.networkPolicy.probeCIDR=<node-cidr>
 {{- end }}
 
-Embedded datastore: postgresql.enabled={{ .Values.postgresql.enabled }}, ociRegistry.enabled={{ .Values.ociRegistry.enabled }}.
-Secrets are created by pre-install hooks only when absent; helm upgrade never overwrites them.
+{{ $otlpOn := dig "telemetry" "otlp" "enabled" false .Values.lens -}}
+{{- $queryOn := dig "telemetry" "query" "enabled" false .Values.lens -}}
+Lens telemetry:
+{{- if not .Values.lens.enabled }}
+  Lens is disabled (lens.enabled=false).
+{{- else if or $otlpOn $queryOn }}
+{{- if $otlpOn }}
+  OTLP telemetry is enabled (cluster {{ dig "telemetry" "otlp" "cluster" "" .Values.lens }}).
+{{- end }}
+{{- if $queryOn }}
+  The Lens query API is enabled (class {{ dig "telemetry" "query" "class" "human" .Values.lens }}); the Console BFF reads lens-query-token from lens-ingest-token.
+{{- end }}
+  Lens self-provisions the lens-ingest-token Secret (token, otlp-bindings,
+  query-tokens, cursor-key, and lens-query-token when query is enabled); on
+  upgrades of clusters whose older umbrella bootstrap hook created
+  lens-ingest-token, adopt that Secret into Helm ownership before upgrading.
+{{- else }}
+  Lens telemetry is off (lens.telemetry.otlp.enabled=false,
+  lens.telemetry.query.enabled=false). Set lens.telemetry.otlp.* to emit usage
+  telemetry and lens.telemetry.query.* to enable the Lens query API. Lens
+  self-provisions the lens-ingest-token Secret (token, otlp-bindings,
+  query-tokens, cursor-key, and lens-query-token when query is enabled); on
+  upgrades of clusters whose older umbrella bootstrap hook created
+  lens-ingest-token, adopt that Secret into Helm ownership before upgrading.
+{{- end }}
+
+Datastores: postgresql.enabled={{ .Values.postgresql.enabled }}, registry.embedded.enabled={{ dig "embedded" "enabled" false .Values.registry | default false }}.
+The embedded OCI registry (Service/Deployment/PVC weftplane-oci) is owned by
+the Registry subchart, not the umbrella; its PVC carries
+helm.sh/resource-policy: keep and survives uninstall. On upgrade from an
+umbrella release that rendered these objects from its own oci-registry
+template, the same release name+namespace already owns them, so the Registry
+subchart takes over without conflict; a different release name/namespace
+requires adopting/annotating them first.
+Umbrella bootstrap hooks and the embedded Postgres are digest-pinned; override
+the image digests for air-gapped mirrors. Secrets are created by pre-install
+hooks only when absent; helm upgrade never overwrites them.

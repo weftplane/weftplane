@@ -24,7 +24,7 @@ dependencies:
   repository: oci://ghcr.io/weftplane
   version: 1.0.5
 - name: weftplane-studio
-  repository: ""
+  repository: oci://ghcr.io/weftplane
   version: 1.0.3
-digest: sha256:7c56a91583e3332369da28c020b6e84b8a15a30dbce3978176459e3cb7ea75bf
-generated: "2026-12-30T22:29:26.239483+04:00"
+digest: sha256:6d3fe3feebcec4b3098d9735b0955fb6abcbf666dbf91e01b80efdcdd49d325b
+generated: "2026-12-31T02:36:51.697959+04:00"

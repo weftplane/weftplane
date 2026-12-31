@@ -1,16 +1,307 @@
-{{- if .Values.console.enabled }}
-{{- $idp := .Values.console.idp | default dict }}
-{{- if $idp.authorizeUrl }}
-{{- if or (not $idp.tokenUrl) (not $idp.clientId) }}
+{{- /* Fail-closed render-time validation for umbrella-owned wiring. */ -}}
+{{- $v := fromYaml (toYaml .Values) -}}
+{{- $ing := (dig "ingress" (dict) $v) | default dict -}}
+{{- $allowPlaintext := dig "allowPlaintext" false $ing -}}
+{{- if $ing.enabled }}
+{{- $class := dig "className" "" $ing | default "" -}}
+{{- $tlsEnabled := dig "tls" "enabled" false $ing -}}
+{{- $tlsSecret := dig "tls" "secretName" "" $ing | default "" -}}
+{{- $cmEnabled := dig "certManager" "enabled" false $ing -}}
+{{- $cmIssuer := dig "certManager" "clusterIssuer" "" $ing | default "" -}}
+{{- if $tlsEnabled }}
+{{- if and (not $tlsSecret) (not $cmEnabled) }}
+{{- fail "ingress.tls.enabled=true requires ingress.tls.secretName (a wildcard secret) unless ingress.certManager.enabled=true (per-host <host>-tls certificates)" }}
+{{- end }}
+{{- end }}
+{{- if $cmEnabled }}
+{{- if not $cmIssuer }}
+{{- fail "ingress.certManager.enabled=true requires ingress.certManager.clusterIssuer" }}
+{{- end }}
+{{- end }}
+{{- if not $allowPlaintext }}
+{{- if not (or $tlsEnabled $cmEnabled) }}
+{{- fail "ingress.enabled=true requires TLS: set ingress.tls.enabled=true with ingress.tls.secretName, or ingress.certManager.enabled=true with ingress.certManager.clusterIssuer. For a development-only plaintext exposure set ingress.allowPlaintext=true explicitly" }}
+{{- end }}
+{{- end }}
+{{- $np := (dig "networkPolicy" (dict) $ing) | default dict -}}
+{{- if not (dig "allowController" false $np) }}
+{{- fail "ingress.enabled=true requires ingress.networkPolicy.allowController=true plus an explicit ingress.networkPolicy.controllerNamespace and/or controllerCIDR; the fail-closed default denies ingress-controller traffic (the umbrella additive NetworkPolicy is what admits it)" }}
+{{- end }}
+{{- $ctrlNS := dig "controllerNamespace" "" $np | default "" -}}
+{{- $ctrlCIDR := dig "controllerCIDR" "" $np | default "" -}}
+{{- if and (not $ctrlNS) (not $ctrlCIDR) }}
+{{- fail "ingress.networkPolicy.allowController=true requires an explicit ingress.networkPolicy.controllerNamespace (controller namespace) and/or ingress.networkPolicy.controllerCIDR (controller/LB CIDR); empty sources would render an allow-all ingress rule" }}
+{{- end }}
+{{- if $ctrlCIDR }}
+{{- $_ := include "weftplane.cidrList" (dict "raw" (list $ctrlCIDR) "key" "ingress.networkPolicy.controllerCIDR" "rejectCatchAll" true "catchAllHint" "; use controllerNamespace or a specific controller/LB CIDR") -}}
+{{- end }}
+{{- if eq $class "istio" }}
+{{- $istio := (dig "istio" (dict) $ing) | default dict -}}
+{{- if not (dig "gatewayName" "" $istio) }}
+{{- fail "ingress.className=istio requires ingress.istio.gatewayName (the Istio Gateway VirtualServices attach to, e.g. weftplane-gateway)" }}
+{{- end }}
+{{- if not (dig "gatewayNamespace" "" $istio) }}
+{{- fail "ingress.className=istio requires ingress.istio.gatewayNamespace (namespace of the Istio Gateway, e.g. istio-system)" }}
+{{- end }}
+{{- $caCert := dig "caCertificates" "" $istio | default "" -}}
+{{- $gwTLS := dig "agentTls" "secretName" "" (dig "gateway" (dict) $v) | default "" -}}
+{{- $regTLS := dig "tls" "secretRef" "" (dig "registry" (dict) $v) | default "" -}}
+{{- $needsBackendTLS := or
+      (and (dig "studio" "enabled" false $v) (dig "services" "studio" "enabled" true $ing))
+      (and (dig "gateway" "enabled" false $v) $gwTLS (dig "services" "gateway" "enabled" true $ing))
+      (and (dig "registry" "enabled" false $v) $regTLS (dig "services" "registry" "enabled" true $ing)) -}}
+{{- if and $needsBackendTLS (not $caCert) }}
+{{- fail "ingress.className=istio with a TLS-terminating backend requires ingress.istio.caCertificates (CA certificate path inside the ingressgateway pod, e.g. /etc/istio/ingressgateway-ca-certs/ca.crt). The chart cannot create or mount this CA file: provision it from a Secret mounted in the ingressgateway pod, or disable the TLS backend" }}
+{{- end }}
+{{- end }}
+{{- if and (dig "gateway" "enabled" false $v) (dig "services" "gateway" "enabled" true $ing) (not $allowPlaintext) }}
+{{- if not (dig "agentTls" "secretName" "" (dig "gateway" (dict) $v)) }}
+{{- fail "ingress.enabled=true exposes Gateway at :8443, which requires TLS: set gateway.agentTls.secretName to a TLS Secret carrying tls.crt/tls.key (and ensure the backend certificate is valid for the service), or explicitly opt into a plaintext dev exposure with ingress.allowPlaintext=true" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Console SSO and Console NetworkPolicy IdP wiring. */ -}}
+{{- if dig "console" "enabled" false $v }}
+{{- $console := (dig "console" (dict) $v) | default dict -}}
+{{- $idp := (dig "idp" (dict) $console) | default dict -}}
+{{- $cnp := (dig "networkPolicy" (dict) $console) | default dict -}}
+{{- $cnpEnabled := eq (include "weftplane.npEnabled" (dict "np" $cnp "key" "console.networkPolicy.enabled")) "true" -}}
+{{- $idpAny := false -}}
+{{- $idpCIDR := list -}}
+{{- if $cnpEnabled }}
+{{- $idpAny = eq (include "weftplane.optBool" (dict "value" (dig "idpAllowAny" false $cnp) "key" "console.networkPolicy.idpAllowAny")) "true" -}}
+{{- $idpCIDR = dig "idpCIDR" (list) $cnp | default list -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $idpCIDR "key" "console.networkPolicy.idpCIDR" "rejectCatchAll" (not $idpAny) "catchAllHint" "; use console.networkPolicy.idpAllowAny=true for an any-destination IdP egress rule") -}}
+{{- end }}
+{{- if not (dig "console" "url" "" $console) }}
+{{- fail "console.console.url is required when console.enabled=true (public Console origin; the IdP redirect URI is <console.console.url>/auth/callback)" }}
+{{- end }}
+{{- if dig "authorizeUrl" "" $idp }}
+{{- if or (not (dig "tokenUrl" "" $idp)) (not (dig "clientId" "" $idp)) }}
 {{- fail "console.idp.authorizeUrl is set but console.idp.tokenUrl and console.idp.clientId are required; set all three (authorizeUrl, tokenUrl, clientId) to enable Console SSO" }}
 {{- end }}
-{{- if not .Values.core.config.idpIssuer }}
+{{- if not (dig "config" "idpIssuer" "" (dig "core" (dict) $v)) }}
 {{- fail "console.idp.authorizeUrl is set but core.config.idpIssuer is empty; Core cannot verify ID tokens without an issuer. Set core.config.idpIssuer to the IdP's exact issuer URL and core.config.idpAudience to the token audience" }}
 {{- end }}
-{{- else if $idp.tokenUrl }}
+{{- $idpNS := dig "idpNamespace" "" $cnp | default "" -}}
+{{- $profile := dig "profile" "core" $cnp | default "core" -}}
+{{- if and $cnpEnabled (ne $profile "open") (not $idpNS) (eq (len $idpCIDR) 0) (not $idpAny) }}
+{{- fail "console.idp.authorizeUrl is set but console.networkPolicy.idpNamespace is empty: set console.networkPolicy.idpNamespace (in-cluster IdP), console.networkPolicy.idpCIDR (external IdP CIDRs), or explicitly opt in with console.networkPolicy.idpAllowAny=true" }}
+{{- end }}
+{{- else if dig "tokenUrl" "" $idp }}
 {{- fail "console.idp.tokenUrl is set but console.idp.authorizeUrl is empty; set all three (authorizeUrl, tokenUrl, clientId) to enable Console SSO, or unset tokenUrl" }}
 {{- end }}
 {{- end }}
-{{- if and .Values.core.config.idpIssuer (not .Values.core.config.idpAudience) }}
+
+{{- /* Studio requires explicit NetworkPolicy CIDRs whenever enabled. */ -}}
+{{- if dig "studio" "enabled" false $v }}
+{{- $studio := (dig "studio" (dict) $v) | default dict -}}
+{{- $snp := (dig "networkPolicy" (dict) $studio) | default dict -}}
+{{- $snpEnabled := eq (include "weftplane.npEnabled" (dict "np" $snp "key" "studio.networkPolicy.enabled")) "true" -}}
+{{- if $snpEnabled }}
+{{- $dbAny := eq (include "weftplane.optBool" (dict "value" (dig "databaseAllowAny" false $snp) "key" "studio.networkPolicy.databaseAllowAny")) "true" -}}
+{{- $probeAny := eq (include "weftplane.optBool" (dict "value" (dig "probeAllowAny" false $snp) "key" "studio.networkPolicy.probeAllowAny")) "true" -}}
+{{- $dbCIDR := dig "databaseCIDR" "" $snp | default "" -}}
+{{- $dbCIDRs := dig "databaseCIDRs" (list) $snp | default list -}}
+{{- $probeCIDR := dig "probeCIDR" "" $snp | default "" -}}
+{{- if and (not $dbCIDR) (eq (len $dbCIDRs) 0) }}
+{{- fail "studio.enabled=true requires an explicit Studio database egress CIDR: set studio.networkPolicy.databaseCIDR (or studio.networkPolicy.databaseCIDRs); the fail-closed default omits the Postgres egress rule" }}
+{{- end }}
+{{- if not $probeCIDR }}
+{{- fail "studio.enabled=true requires studio.networkPolicy.probeCIDR (the node/control-plane CIDR kubelet probes come from); the fail-closed default omits the ops-port ingress rule" }}
+{{- end }}
+{{- if $dbCIDR }}
+{{- $_ := include "weftplane.cidrList" (dict "raw" (list $dbCIDR) "key" "studio.networkPolicy.databaseCIDR" "rejectCatchAll" (not $dbAny) "catchAllHint" "; use studio.networkPolicy.databaseAllowAny=true for an any-destination database egress rule") -}}
+{{- end }}
+{{- if gt (len $dbCIDRs) 0 }}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $dbCIDRs "key" "studio.networkPolicy.databaseCIDRs" "rejectCatchAll" (not $dbAny) "catchAllHint" "; use studio.networkPolicy.databaseAllowAny=true for an any-destination database egress rule") -}}
+{{- end }}
+{{- $_ := include "weftplane.cidrList" (dict "raw" (list $probeCIDR) "key" "studio.networkPolicy.probeCIDR" "rejectCatchAll" (not $probeAny) "catchAllHint" "; use studio.networkPolicy.probeAllowAny=true for an any-source probe rule") -}}
+{{- end }}
+{{- end }}
+
+{{- /* Component NetworkPolicy CIDR syntax and allowAny/catch-all rules. */ -}}
+{{- if dig "core" "enabled" false $v }}
+{{- $core := (dig "core" (dict) $v) | default dict -}}
+{{- $cnp := (dig "networkPolicy" (dict) $core) | default dict -}}
+{{- $cnpEnabled := eq (include "weftplane.npEnabled" (dict "np" $cnp "key" "core.networkPolicy.enabled")) "true" -}}
+{{- if $cnpEnabled }}
+{{- $cIng := (dig "ingress" (dict) $cnp) | default dict -}}
+{{- $cEg := (dig "egress" (dict) $cnp) | default dict -}}
+{{- $egAny := eq (include "weftplane.optBool" (dict "value" (dig "allowAny" false $cEg) "key" "core.networkPolicy.egress.allowAny")) "true" -}}
+{{- $coreCIDRs := dig "allowedCIDRs" (list) $cEg | default list -}}
+{{- $corePeers := dig "allowedPeers" (list) $cEg | default list -}}
+{{- $pubCIDRs := dig "publicCIDRs" (list) $cIng | default list -}}
+{{- $agentCIDRs := dig "agentCIDRs" (list) $cIng | default list -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $coreCIDRs "key" "core.networkPolicy.egress.allowedCIDRs" "rejectCatchAll" (not $egAny) "catchAllHint" "; use core.networkPolicy.egress.allowAny=true for an any-destination rule") -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $pubCIDRs "key" "core.networkPolicy.ingress.publicCIDRs" "rejectCatchAll" true "catchAllHint" "; remove catch-all sources and pin specific CIDRs (or use publicAllowFrom namespace/pod selectors)") -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $agentCIDRs "key" "core.networkPolicy.ingress.agentCIDRs" "rejectCatchAll" true "catchAllHint" "; remove catch-all sources and pin specific agent/node CIDRs") -}}
+{{- if not (or (gt (len $coreCIDRs) 0) (gt (len $corePeers) 0) $egAny) }}
+{{- fail "core.enabled=true requires at least one NetworkPolicy egress destination: set core.networkPolicy.egress.allowedCIDRs (external CIDRs), core.networkPolicy.egress.allowedPeers (raw NetworkPolicyPeer list), or opt into any-destination egress with core.networkPolicy.egress.allowAny=true" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if dig "gate" "enabled" false $v }}
+{{- $gate := (dig "gate" (dict) $v) | default dict -}}
+{{- $gnp := (dig "networkPolicy" (dict) $gate) | default dict -}}
+{{- $gnpEnabled := eq (include "weftplane.npEnabled" (dict "np" $gnp "key" "gate.networkPolicy.enabled")) "true" -}}
+{{- if $gnpEnabled }}
+{{- $apiAny := eq (include "weftplane.optBool" (dict "value" (dig "apiserverIngressAllowAny" false $gnp) "key" "gate.networkPolicy.apiserverIngressAllowAny")) "true" -}}
+{{- $opsAny := eq (include "weftplane.optBool" (dict "value" (dig "opsIngressAllowAny" false $gnp) "key" "gate.networkPolicy.opsIngressAllowAny")) "true" -}}
+{{- $egAny := eq (include "weftplane.optBool" (dict "value" (dig "egressAllowAny" false $gnp) "key" "gate.networkPolicy.egressAllowAny")) "true" -}}
+{{- $apiCIDRs := dig "apiserverIngressCIDRs" (list) $gnp | default list -}}
+{{- $opsCIDRs := dig "opsIngressCIDRs" (list) $gnp | default list -}}
+{{- $egCIDRs := dig "allowEgressCIDRs" (list) $gnp | default list -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $apiCIDRs "key" "gate.networkPolicy.apiserverIngressCIDRs" "rejectCatchAll" (not $apiAny) "catchAllHint" "; use gate.networkPolicy.apiserverIngressAllowAny=true for an any-source rule") -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $opsCIDRs "key" "gate.networkPolicy.opsIngressCIDRs" "rejectCatchAll" (not $opsAny) "catchAllHint" "; use gate.networkPolicy.opsIngressAllowAny=true for an any-source rule") -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $egCIDRs "key" "gate.networkPolicy.allowEgressCIDRs" "rejectCatchAll" (not $egAny) "catchAllHint" "; use gate.networkPolicy.egressAllowAny=true for an any-destination rule") -}}
+{{- if not (or (gt (len $egCIDRs) 0) $egAny) }}
+{{- fail "gate.enabled=true requires at least one NetworkPolicy egress destination: set gate.networkPolicy.allowEgressCIDRs (registry/Postgres/apiserver CIDRs) or opt into any-destination egress with gate.networkPolicy.egressAllowAny=true" }}
+{{- end }}
+{{- if dig "webhook" "enabled" true $gate }}
+{{- if not (or (gt (len $apiCIDRs) 0) $apiAny) }}
+{{- fail "gate.enabled=true with gate.webhook.enabled=true requires NetworkPolicy webhook ingress sources: set gate.networkPolicy.apiserverIngressCIDRs (kube-apiserver/node CIDRs) or opt into any-source ingress with gate.networkPolicy.apiserverIngressAllowAny=true" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if dig "gateway" "enabled" false $v }}
+{{- $gw := (dig "gateway" (dict) $v) | default dict -}}
+{{- $gwnp := (dig "networkPolicy" (dict) $gw) | default dict -}}
+{{- $gwnpEnabled := eq (include "weftplane.npEnabled" (dict "np" $gwnp "key" "gateway.networkPolicy.enabled")) "true" -}}
+{{- if $gwnpEnabled }}
+{{- $provider := dig "providerEgress" (list) $gw | default list -}}
+{{- $providerAny := eq (include "weftplane.optBool" (dict "value" (dig "providerEgressAllowAny" false $gw) "key" "gateway.providerEgressAllowAny")) "true" -}}
+{{- $providerCIDRs := dig "providerEgressCIDRs" (list) $gw | default list -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $providerCIDRs "key" "gateway.providerEgressCIDRs" "rejectCatchAll" (not $providerAny) "catchAllHint" "; use gateway.providerEgressAllowAny=true for an any-destination provider rule") -}}
+{{- if $provider }}
+{{- if not (or $providerAny (gt (len $providerCIDRs) 0)) }}
+{{- fail "gateway.providerEgress is set but neither gateway.providerEgressCIDRs nor gateway.providerEgressAllowAny=true is configured; pin provider IP CIDRs on :443 or explicitly opt into any-destination provider egress with gateway.providerEgressAllowAny=true" }}
+{{- end }}
+{{- end }}
+{{- $apiAny := eq (include "weftplane.optBool" (dict "value" (dig "apiserverAllowAny" false $gwnp) "key" "gateway.networkPolicy.apiserverAllowAny")) "true" -}}
+{{- $podPorts := dig "apiserverPodPorts" (list) $gwnp | default list -}}
+{{- $podCIDRs := dig "apiserverPodCIDRs" (list) $gwnp | default list -}}
+{{- $apiCIDR := dig "apiServerCIDR" "" $gwnp | default "" -}}
+{{- if and (gt (len $podPorts) 0) (eq (len $podCIDRs) 0) }}
+{{- fail "gateway.networkPolicy.apiserverPodPorts is non-empty but gateway.networkPolicy.apiserverPodCIDRs is empty; pin the cluster apiserver node/pod CIDRs, or set apiserverPodPorts: [] to omit the post-DNAT rule" }}
+{{- end }}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $podCIDRs "key" "gateway.networkPolicy.apiserverPodCIDRs" "rejectCatchAll" (not $apiAny) "catchAllHint" "; use gateway.networkPolicy.apiserverAllowAny=true for an any-destination apiserver rule") -}}
+{{- if $apiCIDR }}
+{{- $_ := include "weftplane.cidrList" (dict "raw" (list $apiCIDR) "key" "gateway.networkPolicy.apiServerCIDR" "rejectCatchAll" (not $apiAny) "catchAllHint" "; use gateway.networkPolicy.apiserverAllowAny=true for an any-destination apiserver rule") -}}
+{{- end }}
+{{- if not (or $apiCIDR (gt (len $podCIDRs) 0)) }}
+{{- fail "gateway.enabled=true requires an explicit apiserver NetworkPolicy destination: set gateway.networkPolicy.apiServerCIDR (pre-DNAT kube-apiserver Service VIP CIDR) and/or gateway.networkPolicy.apiserverPodCIDRs (post-DNAT node/pod CIDR(s)); gateway.networkPolicy.apiserverAllowAny only permits catch-all entries and does not satisfy this requirement" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if dig "operator" "enabled" false $v }}
+{{- $operator := (dig "operator" (dict) $v) | default dict -}}
+{{- $onp := (dig "networkPolicy" (dict) $operator) | default dict -}}
+{{- $onpEnabled := eq (include "weftplane.npEnabled" (dict "np" $onp "key" "operator.networkPolicy.enabled")) "true" -}}
+{{- if $onpEnabled }}
+{{- $egAny := eq (include "weftplane.optBool" (dict "value" (dig "allowAnyEgress" false $onp) "key" "operator.networkPolicy.allowAnyEgress")) "true" -}}
+{{- $apiAny := eq (include "weftplane.optBool" (dict "value" (dig "allowAnyApiserverIngress" false $onp) "key" "operator.networkPolicy.allowAnyApiserverIngress")) "true" -}}
+{{- $egCIDRs := dig "allowEgressCIDRs" (list) $onp | default list -}}
+{{- $apiCIDRs := dig "apiserverIngressCIDRs" (list) $onp | default list -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $egCIDRs "key" "operator.networkPolicy.allowEgressCIDRs" "rejectCatchAll" (not $egAny) "catchAllHint" "; use operator.networkPolicy.allowAnyEgress=true for an any-destination rule") -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $apiCIDRs "key" "operator.networkPolicy.apiserverIngressCIDRs" "rejectCatchAll" (not $apiAny) "catchAllHint" "; use operator.networkPolicy.allowAnyApiserverIngress=true for an any-source rule") -}}
+{{- if not (or (gt (len $egCIDRs) 0) $egAny) }}
+{{- fail "operator.enabled=true requires at least one NetworkPolicy egress destination: set operator.networkPolicy.allowEgressCIDRs (registry/Core/Gateway/apiserver CIDRs) or opt into any-destination egress with operator.networkPolicy.allowAnyEgress=true" }}
+{{- end }}
+{{- if dig "webhook" "enabled" true $operator }}
+{{- if not (or (gt (len $apiCIDRs) 0) $apiAny) }}
+{{- fail "operator.enabled=true with operator.webhook.enabled=true requires NetworkPolicy webhook ingress sources: set operator.networkPolicy.apiserverIngressCIDRs (kube-apiserver/node CIDRs) or opt into any-source ingress with operator.networkPolicy.allowAnyApiserverIngress=true" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- if dig "fleet" "enabled" false $v }}
+{{- $fleet := (dig "fleet" (dict) $v) | default dict -}}
+{{- $fnp := (dig "networkPolicy" (dict) $fleet) | default dict -}}
+{{- $fnpEnabled := eq (include "weftplane.npEnabled" (dict "np" $fnp "key" "fleet.networkPolicy.enabled")) "true" -}}
+{{- if $fnpEnabled }}
+{{- $egAny := eq (include "weftplane.optBool" (dict "value" (dig "allowAnyEgress" false $fnp) "key" "fleet.networkPolicy.allowAnyEgress")) "true" -}}
+{{- $egCIDRs := dig "allowEgressCIDRs" (list) $fnp | default list -}}
+{{- $_ := include "weftplane.cidrList" (dict "raw" $egCIDRs "key" "fleet.networkPolicy.allowEgressCIDRs" "rejectCatchAll" (not $egAny) "catchAllHint" "; use fleet.networkPolicy.allowAnyEgress=true for an any-destination rule") -}}
+{{- if not (or (gt (len $egCIDRs) 0) $egAny) }}
+{{- fail "fleet.enabled=true requires at least one NetworkPolicy egress destination: set fleet.networkPolicy.allowEgressCIDRs (kube-apiserver Service VIP and node/pod CIDRs) or opt into any-destination egress with fleet.networkPolicy.allowAnyEgress=true" }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Registry embedded wiring. */ -}}
+{{- if dig "registry" "enabled" false $v }}
+{{- $reg := (dig "registry" (dict) $v) | default dict -}}
+{{- if dig "embedded" "enabled" false $reg }}
+{{- if ne (dig "backend" "kind" "" $reg) "distribution" }}
+{{- fail (printf "registry.embedded.enabled=true requires registry.backend.kind=distribution (got %q); point registry.backend at an external OCI registry and disable embedded otherwise" (toString (dig "backend" "kind" "" $reg))) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Lens telemetry + Console query wiring. */ -}}
+{{- if dig "lens" "enabled" false $v }}
+{{- $lens := (dig "lens" (dict) $v) | default dict -}}
+{{- $tel := (dig "telemetry" (dict) $lens) | default dict -}}
+{{- $otlp := (dig "otlp" (dict) $tel) | default dict -}}
+{{- $query := (dig "query" (dict) $tel) | default dict -}}
+{{- $otlpEnabled := dig "enabled" false $otlp -}}
+{{- $queryEnabled := dig "enabled" false $query -}}
+{{- if $otlpEnabled }}
+{{- if not (dig "cluster" "" $otlp) }}
+{{- fail "lens.telemetry.otlp.enabled=true requires lens.telemetry.otlp.cluster" }}
+{{- end }}
+{{- if not (dig "workspaceId" "" $otlp) }}
+{{- fail "lens.telemetry.otlp.enabled=true requires lens.telemetry.otlp.workspaceId (a UUID)" }}
+{{- end }}
+{{- if not (regexMatch "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" (toString (dig "workspaceId" "" $otlp))) }}
+{{- fail "lens.telemetry.otlp.workspaceId must be a UUID" }}
+{{- end }}
+{{- end }}
+{{- if $queryEnabled }}
+{{- $cls := dig "class" "human" $query | default "human" -}}
+{{- if not (or (eq $cls "human") (eq $cls "internal")) }}
+{{- fail "lens.telemetry.query.class must be human or internal" }}
+{{- end }}
+{{- $scopes := dig "scopes" (list) $query | default list -}}
+{{- if eq (len $scopes) 0 }}
+{{- fail "lens.telemetry.query.scopes must not be empty" }}
+{{- end }}
+{{- range $s := $scopes }}
+{{- $sv := toString $s -}}
+{{- $uuid := "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" -}}
+{{- $ok := or (eq $sv "platform") (eq $sv "telemetry.admin") (and (hasPrefix "workspace:" $sv) (regexMatch $uuid (trimPrefix "workspace:" $sv))) (and (hasPrefix "project:" $sv) (regexMatch $uuid (trimPrefix "project:" $sv))) -}}
+{{- if not $ok }}
+{{- fail (printf "lens.telemetry.query.scope %q is invalid; use platform, telemetry.admin, workspace:<uuid>, or project:<uuid>" $sv) }}
+{{- end }}
+{{- end }}
+{{- $ck := dig "cursorKey" "" $query | default "" -}}
+{{- if and $ck (lt (len $ck) 32) }}
+{{- fail "lens.telemetry.query.cursorKey must be at least 32 characters" }}
+{{- end }}
+{{- if dig "console" "enabled" false $v }}
+{{- $clens := (dig "lens" (dict) (dig "console" (dict) $v)) | default dict -}}
+{{- if not (dig "queryUrl" "" $clens) }}
+{{- fail "lens.telemetry.query.enabled=true with console.enabled=true requires console.lens.queryUrl (the Console BFF's Lens query API base URL, e.g. http://lens-api:9443)" }}
+{{- end }}
+{{- $ingestName := dig "ingestToken" "name" "lens-ingest-token" $lens | default "lens-ingest-token" -}}
+{{- if ne (dig "queryTokenSecret" "" $clens) $ingestName }}
+{{- fail (printf "console.lens.queryTokenSecret must equal lens.ingestToken.name (%q) when lens.telemetry.query.enabled=true, so the Console BFF reads the lens-query-token key from the self-provisioned Lens Secret" $ingestName) }}
+{{- end }}
+{{- if ne (dig "queryTokenKey" "" $clens) "lens-query-token" }}
+{{- fail "console.lens.queryTokenKey must be lens-query-token when lens.telemetry.query.enabled=true" }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- /* Core OIDC audience is required whenever an issuer is configured. */ -}}
+{{- if and (dig "config" "idpIssuer" "" (dig "core" (dict) $v)) (not (dig "config" "idpAudience" "" (dig "core" (dict) $v))) }}
 {{- fail "core.config.idpIssuer is set but core.config.idpAudience is empty; Core rejects every ID token without an audience. Set core.config.idpAudience to the token audience (for the CLI's fixed client id, `wftctl`)" }}
 {{- end }}

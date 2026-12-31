@@ -1,0 +1,237 @@
+# Production example for the Weftplane umbrella chart.
+#
+# ============================================================================
+# WARNING: DOCUMENTATION-ONLY PLACEHOLDERS. DO NOT INSTALL AS-IS.
+# ============================================================================
+# Every CIDR below is an RFC 5737 documentation range chosen so the file
+# renders; none of them is your cluster's real network. Before installing,
+# replace EACH placeholder with your cluster's actual values:
+#
+#   192.0.2.0/24     -> your cluster's real node / pod CIDR
+#                       (kubelet probes, post-DNAT kube-apiserver :6443,
+#                        in-cluster component peers)
+#   198.51.100.0/24  -> your kube-apiserver Service VIP CIDR, the ingress
+#                       controller / load-balancer CIDR, and any other
+#                       cluster-service VIP range
+#   203.0.113.0/24   -> your external IdP / provider / webhook egress CIDRs
+#
+# Also replace every example hostname, namespace, and storage class with your
+# cluster's values. No secret material belongs here: Secret *names* reference
+# pre-provisioned TLS/DB Secrets, while bootstrap hooks generate the in-cluster
+# PKI/DSN Secrets when they are absent. This example pins specific CIDRs and
+# does not use catch-all CIDRs or any allowAny opt-in.
+#
+# Render check (succeeds after replacing placeholders; the placeholder file
+# itself also renders, which is how CI proves the example is valid):
+#   helm template weftplane chart/weftplane -n weftplane-system \
+#     -f chart/weftplane/examples/values-production.yaml
+#
+# The umbrella values.yaml carries fail-closed defaults. A plain
+# `helm template`/`helm install` with no values file fails by design with an
+# error naming the missing CIDR keys. Enabling ingress or Studio without the
+# explicit TLS/IdP/NetworkPolicy sources below also fails the render with a
+# message naming the missing key.
+
+ingress:
+  # ingress.className defaults to nginx and renders Kubernetes Ingress objects.
+  # For Istio, see the commented Istio block at the end of this file
+  # (VirtualService + DestinationRule instead of Ingress; the umbrella
+  # validate.yaml rejects istio without ingress.istio.gatewayName/gatewayNamespace).
+  enabled: true
+  domain: weftplane.example.com
+  tls:
+    enabled: true
+    # Pre-provisioned wildcard TLS Secret in the release namespace:
+    #   *.weftplane.example.com -> tls.crt/tls.key
+    secretName: weftplane-wildcard-tls
+  networkPolicy:
+    # Fail-closed default: the umbrella additive NetworkPolicy admits only the
+    # named controller namespace and/or specific controller/LB CIDR.
+    allowController: true
+    controllerNamespace: ingress-nginx
+    # PLACEHOLDER: replace with your ingress-controller / load-balancer CIDR.
+    controllerCIDR: 198.51.100.0/24
+  # Optional per-host overrides (empty = <name>.<domain>):
+  # hosts:
+  #   console: console.weftplane.example.com
+  #   core: core.weftplane.example.com
+  #   gateway: gateway.weftplane.example.com
+  #   studio: studio.weftplane.example.com
+
+core:
+  config:
+    # OIDC relying party: exact issuer URL + token audience. Replace with your
+    # IdP's realm URL; the umbrella default audience is `wftctl` (the CLI's
+    # fixed client id), override idpAudience if your IdP issues a different aud.
+    idpIssuer: https://idp.weftplane.example.com/realms/weftplane
+  networkPolicy:
+    egress:
+      # In-cluster peers are admitted by the umbrella default allowedPeers
+      # (podSelector {} in the release namespace on the core chart's
+      # allowedPorts: 443/5432/6443/8080/9443).
+      #
+      # Pin external destinations (IdP/webhooks) and the cluster node/pod CIDR
+      # used for post-DNAT kube-apiserver (:6443) and component traffic.
+      allowedCIDRs:
+        # PLACEHOLDER 192.0.2.0/24: replace with your node/pod CIDR.
+        - 192.0.2.0/24         # cluster node/pod CIDR (in-cluster peers + apiserver :6443)
+        # PLACEHOLDER 203.0.113.0/24: replace with your external IdP/webhook CIDRs.
+        - 203.0.113.0/24       # external IdP / webhook egress CIDR
+
+gate:
+  networkPolicy:
+    # kube-apiserver webhook calls reach Gate's dedicated webhook listener.
+    apiserverIngressCIDRs:
+      # PLACEHOLDER 192.0.2.0/24: replace with your apiserver/node CIDR.
+      - 192.0.2.0/24         # cluster apiserver/node CIDR (webhook source)
+    apiserverPodPorts:
+      - 6443                 # post-DNAT kube-apiserver port on Calico/Canal/RKE2 CNIs
+    # kubelet probes hit Gate's ops port from the node CIDR.
+    opsIngressCIDRs:
+      # PLACEHOLDER 192.0.2.0/24: replace with your node/control-plane CIDR.
+      - 192.0.2.0/24
+    # Gate egress to Core/Registry/Postgres and the post-DNAT apiserver.
+    allowEgressCIDRs:
+      # PLACEHOLDER 192.0.2.0/24: replace with your node/pod CIDR (and any
+      # external destinations Gate must reach).
+      - 192.0.2.0/24
+
+gateway:
+  agentTls:
+    # Required when ingress exposes Gateway (:8443 TLS agent listener). Create
+    # this Secret (tls.crt/tls.key) before install; the certificate must be
+    # valid for weftplane-gateway.<namespace>.svc and your agents' endpoint.
+    secretName: weftplane-gateway-agent-tls
+  providerEgress:
+    - api.example.com:443    # external model/provider endpoint(s) Gateway may call
+  providerEgressCIDRs:
+    # PLACEHOLDER 203.0.113.0/24: replace with the provider IP ranges allowed on :443.
+    - 203.0.113.0/24
+  networkPolicy:
+    # Gateway egress to the kube-apiserver (TokenReview + AgentRelease watch).
+    # PLACEHOLDER 198.51.100.0/24: replace with your kube-apiserver Service VIP CIDR.
+    apiServerCIDR: 198.51.100.0/24   # kubernetes.default Service VIP CIDR (pre-DNAT :443)
+    apiserverPodPorts:
+      - 6443
+    apiserverPodCIDRs:
+      # PLACEHOLDER 192.0.2.0/24: replace with your post-DNAT node/pod CIDR.
+      - 192.0.2.0/24              # post-DNAT apiserver node/pod CIDR
+
+operator:
+  networkPolicy:
+    allowEgressCIDRs:
+      # PLACEHOLDER 192.0.2.0/24 and 198.51.100.0/24: replace with your
+      # node/pod CIDR and your kube-apiserver Service VIP CIDR.
+      - 192.0.2.0/24         # registry/core/gateway pods + apiserver node port
+      - 198.51.100.0/24      # kube-apiserver Service VIP
+    apiserverIngressCIDRs:
+      # PLACEHOLDER 192.0.2.0/24: replace with your apiserver/node CIDR.
+      - 192.0.2.0/24         # apiserver -> operator validating webhook source
+    apiserverPodPorts:
+      - 6443
+
+fleet:
+  networkPolicy:
+    allowEgressCIDRs:
+      # PLACEHOLDER 192.0.2.0/24 and 198.51.100.0/24: replace with your
+      # node/pod CIDR and your kube-apiserver Service VIP CIDR.
+      - 192.0.2.0/24         # kube-apiserver node/pod CIDR (post-DNAT :6443)
+      - 198.51.100.0/24      # kube-apiserver Service VIP (:443)
+    apiserverPodPorts:
+      - 6443
+
+registry:
+  embedded:
+    # Embedded OCI registry (distribution) persistence. The chart default
+    # storage class is used when storageClassName is empty; persistence is
+    # enabled by the registry chart default.
+    persistence:
+      size: 20Gi
+      storageClassName: standard   # replace with your cluster StorageClass
+
+studio:
+  enabled: true
+  networkPolicy:
+    # Required when Studio is enabled (fail-closed defaults omit both rules):
+    # Studio Postgres egress on :5432 and kubelet probe ingress to the ops port.
+    # PLACEHOLDER 192.0.2.0/24: replace with your Postgres CIDR and node CIDR.
+    databaseCIDR: 192.0.2.0/24     # Postgres pod/SAN CIDR reachable by Studio on :5432
+    probeCIDR: 192.0.2.0/24        # node/control-plane CIDR kubelet probes originate from
+
+console:
+  console:
+    url: https://console.weftplane.example.com
+  idp:
+    authorizeUrl: https://idp.weftplane.example.com/realms/weftplane/protocol/openid-connect/auth
+    tokenUrl: https://idp.weftplane.example.com/realms/weftplane/protocol/openid-connect/token
+    # idp.clientId defaults to the public PKCE client id `wftctl`.
+  lens:
+    # Lens query API wiring (enabled by lens.telemetry.query.enabled below).
+    # The umbrella default queryTokenSecret/queryTokenKey point at the Lens
+    # self-provisioned Secret (lens-ingest-token / lens-query-token).
+    queryUrl: http://lens-api:9443
+  networkPolicy:
+    # External IdP: pin the IdP's source CIDR (the pod port defaults to 443;
+    # idpCIDR is evaluated after idpNamespace, so leave idpNamespace empty for
+    # an external IdP). PLACEHOLDER 203.0.113.0/24: replace with your external
+    # IdP CIDR.
+    idpCIDR: ["203.0.113.0/24"]
+
+lens:
+  telemetry:
+    # Lens telemetry is off by default. These opt-ins self-provision the
+    # lens-ingest-token Secret keys (token, otlp-bindings, query-tokens,
+    # cursor-key, lens-query-token); leave token/cursorKey empty to generate.
+    otlp:
+      enabled: true
+      cluster: prod-cluster
+      workspaceId: 00000000-0000-4000-8000-000000000000   # replace with the real workspace UUID
+    query:
+      # class defaults human; the umbrella default scopes are [platform].
+      enabled: true
+
+# --- Image digest pins (recommended for production) -------------------------
+# Every component chart accepts <component>.image.digest as an immutable
+# "sha256:<64 lowercase hex>" pin; the digest wins over the tag and malformed
+# values fail the render. Most components render repository@digest with the
+# tag ignored; the Registry chart intentionally renders
+# repository:tag@digest (the digest still wins) so the tag remains visible.
+# Empty digest follows the version tag, so the release process pins the digest
+# from the published image instead. Set a digest for each enabled component,
+# e.g.:
+#   core: {image: {digest: "sha256:..."}}
+#   gate: {image: {digest: "sha256:..."}}
+#   gateway: {image: {digest: "sha256:..."}}
+#   lens: {image: {digest: "sha256:..."}}
+#   registry: {image: {digest: "sha256:..."},
+#              embedded: {image: {digest: "sha256:..."}}}
+#   console: {image: {digest: "sha256:..."}}
+#   fleet: {image: {digest: "sha256:..."}}
+#   operator: {image: {digest: "sha256:..."}}
+#   studio: {image: {digest: "sha256:..."}}
+# The bootstrap hook images, embedded Postgres, and the embedded OCI registry
+# default digest are already pinned in values/chart defaults.
+
+# --- Istio alternative ------------------------------------------------------
+# Replace the generic ingress block above with the following to render Istio
+# VirtualService + DestinationRule objects instead of Kubernetes Ingress:
+#
+# ingress:
+#   enabled: true
+#   className: istio
+#   domain: weftplane.example.com
+#   tls:
+#     enabled: true
+#     secretName: weftplane-wildcard-tls   # TLS is terminated by the Istio ingressgateway
+#   istio:
+#     gatewayName: weftplane-gateway
+#     gatewayNamespace: istio-system
+#     # The CA certificate must be mounted in the ingressgateway pod at this
+#     # path (e.g. from Secret istio-ingressgateway-ca-certs mounted at
+#     # /etc/istio/ingressgateway-ca-certs/ca.crt); the chart cannot create it.
+#     caCertificates: /etc/istio/ingressgateway-ca-certs/ca.crt
+#   networkPolicy:
+#     allowController: true
+#     controllerNamespace: istio-system
+#     # PLACEHOLDER 198.51.100.0/24: replace with your controller/LB CIDR.
+#     controllerCIDR: 198.51.100.0/24
