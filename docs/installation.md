@@ -73,8 +73,8 @@ chart is vendored in the umbrella source; all nine are OCI dependencies.
 of the chart artifacts. Container image digests are pinned separately: hook
 images, `postgresql.image.digest`, and the Registry chart default (embedded
 `registry:2.8.3`) carry digest pins; component `image.digest` defaults to
-`""` (tag-pinned) and is set in your own values. The
-The umbrella 1.2.6 release set pins the component versions above.
+`""` (tag-pinned) and is set in your own values. The umbrella 1.2.6 release
+set pins the component versions above.
 
 | Component | Chart | Image | Default exposure |
 |---|---|---|---|

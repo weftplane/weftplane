@@ -150,7 +150,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   `caBundle` via `lookup`/reuse; `gate-serving-tls` remains the API serving
   cert for 9443. This entry applies when the Gate chart is older than 1.0.7,
   the webhook Secret is missing/malformed, or the VWC was hand-patched.
-- **Fix:** confirm Gate chart 1.0.7+ (umbrella 1.2.6) and that the webhook
+- **Fix:** confirm Gate chart 1.0.8 (umbrella 1.2.6) and that the webhook
   certificate Secret exists and the VWC points at port 9444 with a non-empty
   `caBundle`; re-run the upgrade if the Secret is absent:
 
@@ -201,7 +201,7 @@ and [benign log noise](#7-benign-log-noise-expected-messages).
   from what Gate chart 1.0.8 renders from its self-managed
   `weftplane-gate-webhook-cert` Secret. Helm 4 applies server-side and
   refuses to overwrite a field owned by another manager.
-- **Fix:** Gate chart 1.0.7+ owns the VWC and syncs `caBundle` during the
+- **Fix:** Gate chart 1.0.8 owns the VWC and syncs `caBundle` during the
   upgrade. On an upgrade from an older umbrella, adopt the VWC with Helm 4
   `--take-ownership` (or ownership annotations, or delete the VWC before the
   upgrade), or run `helm upgrade … --force-conflicts` (or remove the old

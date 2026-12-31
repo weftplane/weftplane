@@ -127,13 +127,13 @@ Released 2026-12-31. Umbrella chart simplification and hardening train: fail-clo
   TLS `DestinationRule` (unchanged). Docs mention the HTTPS backend.
 - **Studio is an OCI dependency.** Removed the vendored
   `chart/weftplane/charts/weftplane-studio/` directory; `Chart.yaml` now
-  depends on `oci://ghcr.io/weftplane/weftplane-studio` version 1.0.3 (alias
+  depends on `oci://ghcr.io/weftplane/weftplane-studio` version 1.0.4 (alias
   `studio`, condition `studio.enabled`). Studio's NetworkPolicy matches
   Core/Gateway/Lens by pod-label maps; the umbrella sets
   `studio.networkPolicy.corePodLabels`/`gatewayPodLabels`/`lensPodLabels` to
   the subchart-aliased labels (`app.kubernetes.io/name: core` / `gateway` /
   `lens`), replacing the deleted additive `studio-egress-access.yaml`
-  supplement. Studio 1.0.3 requires Core 1.0.10+.
+  supplement. Studio 1.0.4 requires Core 1.0.10+.
 - **Hooks hardened.** Added a Pod/container securityContext (non-root,
   read-only rootfs, dropped capabilities), digest-pinned default hook and
   Postgres images (`bootstrap.*` image refs are used verbatim and not
@@ -142,7 +142,7 @@ Released 2026-12-31. Umbrella chart simplification and hardening train: fail-clo
   Secrets), unscoped `create` (Kubernetes cannot name-scope create), removed
   patch/delete and gate-vwc-only permissions.
 - **Gate webhook cert self-managed.** Deleted
-  `templates/gate-vwc-cabundle.yaml` and removed its hook; Gate chart 1.0.7
+  `templates/gate-vwc-cabundle.yaml` and removed its hook; Gate chart 1.0.8
   owns `weftplane-gate-webhook-cert`, port 9444, and the VWC `caBundle`
   (`weftplane-gate-policy.weftplane.io`). `gate-serving-tls` remains the API
   serving cert. Upgrading an older release requires adopting the VWC
@@ -204,7 +204,7 @@ Released 2026-12-31. Umbrella chart simplification and hardening train: fail-clo
   the tagged commit before publishing, and component `release.yml` callers
   grant `actions: read` for it.
 - **Docs truth and single-source versions.** Installation §1.1 is the single
-  source of the current chart/version set; refreshed Studio (OCI chart 1.0.3,
+  source of the current chart/version set; refreshed Studio (OCI chart 1.0.4,
   no vendored copy, Core 1.0.10+), Gate webhook cert/9444, Lens structured
   telemetry, registry embedded, fail-closed exposure/validation, adoption, and
   CI descriptions across README, chart README, and docs. Added Installation
@@ -214,12 +214,12 @@ Released 2026-12-31. Umbrella chart simplification and hardening train: fail-clo
   artifacts; container image digests are pinned by chart defaults where
   shipped or by component `image.digest` values when set), Studio
   non-vendoring claims, and stale `wftctl` `1.0.3` references. CLI version
-  references now name released `wftctl` 1.0.8 as current, with the
-  release-state note that the CLI's next release defaults
-  `agent install --chart-version` to the current Agent chart 1.0.5
-  (working-tree change; released `v1.0.8` still defaulted `1.0.3`), and that
-  users pinned to released `v1.0.8` or older CLIs must pass
-  `--chart-version 1.0.5` explicitly. Signing/SBOM claims were updated to match the shared release workflow (previously published artifacts are not retroactively signed).
+  references now name released `wftctl` 1.0.9 as current; its
+  `agent install --chart-version` default is the current Agent chart 1.0.6
+  (released `v1.0.8` defaulted `1.0.3`), and users pinned to released `v1.0.8`
+  or older CLIs must pass `--chart-version 1.0.6` explicitly.
+  Signing/SBOM claims were updated to match the shared release workflow
+  (previously published artifacts are not retroactively signed).
 - **Null-safe NetworkPolicy booleans.** `networkPolicy.enabled` for gate,
   operator, gateway, fleet, core, studio, console, registry, and lens must be
   a real boolean in each component chart (umbrella `validate.yaml` enforces
@@ -245,6 +245,71 @@ Released 2026-12-31. Umbrella chart simplification and hardening train: fail-clo
   `registry.networkPolicy.enabled` are true (registry pod plus
   `registry.networkPolicy.ociIngressPeers` on TCP 5000; DNS-only egress);
   the umbrella's `<release>-oci-networkpolicy` stays additive.
+
+## Notes
+
+- **Fail-closed values.** A plain default render fails by design with an
+  actionable error naming the missing NetworkPolicy CIDR keys. Copy
+  `chart/weftplane/examples/values-production.yaml` to `my-values.yaml` and
+  replace its placeholder CIDRs/hostnames with cluster-specific values before
+  installing or upgrading.
+- **Upgrading from 1.2.5.** Helm 4 `helm upgrade --take-ownership` adopts
+  existing cluster-scoped and release-owned objects instead of deleting them;
+  when not using it, set the ownership labels/annotations
+  (`app.kubernetes.io/managed-by: Helm` plus `meta.helm.sh/release-name` /
+  `meta.helm.sh/release-namespace`), and add `--force-conflicts` if the Gate
+  VWC `caBundle` field manager conflicts. Adoption applies to the Gate
+  ValidatingWebhookConfiguration, the Lens `lens-ingest-token` Secret, and
+  `weftplane-oci` objects only when the release name/namespace differs or the
+  objects are not Helm-owned; a same-release/same-namespace upgrade takes over
+  the Helm-owned `weftplane-oci` Service/Deployment/PVC without conflict.
+  Never delete the Secret or PVC. The new Gate chart owns
+  `weftplane-gate-webhook-cert`, port 9444, and the VWC `caBundle`; with
+  `failurePolicy: Fail`, new admissions are denied during rollout until new
+  Gate pods serve `:9444`.
+- **Release artifacts and verification.** Component releases are cut by the
+  shared `weftplane/.github/workflows/component-release.yml` workflow
+  (SHA-pinned callers on `release-actions-v1`): images and published OCI
+  charts are keyless cosign-signed, images carry SPDX JSON SBOM and SLSA-lite
+  provenance attestations, and GitHub releases attach the signed chart
+  package. `wftctl` remains GoReleaser-based. Earlier artifacts are not
+  retroactively signed.
+
+## Install
+
+```sh
+helm upgrade --install weftplane oci://ghcr.io/weftplane/weftplane \
+  --version 1.2.6 -n weftplane-system --create-namespace -f my-values.yaml
+```
+
+Do not add `--wait` to a first install: workloads mount DSN Secrets created by
+the post-install `weftplane-db-bootstrap` hook, so Helm would time out before
+that hook runs. For an existing release, pass `--reuse-values -f my-values.yaml`
+so earlier customizations are kept; without `--reuse-values` Helm drops them.
+Full walkthrough: [docs/installation.md](docs/installation.md); upgrades:
+[Administration §7.1](docs/administration.md#71-upgrades).
+
+## Known gaps in this release
+
+See [Administration §8](docs/administration.md#8-limitations) and the
+[README known-gaps list](README.md#status-and-known-gaps). In short: one umbrella
+release per cluster; embedded datastores and Fleet are single-replica (Fleet
+leader election is not implemented); Studio is an OCI dependency disabled by
+default — enabling it requires the first-run admin, a `studio-sp` credential,
+and explicit Studio NetworkPolicy database/probe CIDRs, and Studio 1.0.4
+requires Core 1.0.10+; component release artifacts (excluding `wftctl`, which
+remains GoReleaser-based) are signed and attested by the shared
+`component-release.yml` workflow (keyless cosign signatures on images and
+published OCI charts, SPDX JSON SBOM and SLSA-lite provenance attestations on
+images; earlier artifacts are not retroactively signed); `wftctl` 1.0.9
+defaults `agent install --chart-version` to the current Agent chart 1.0.6
+(released `v1.0.8` defaulted 1.0.3); Lens `internal`-class query tokens are
+plaintext in-cluster on the token-gated 9443 listener (no mTLS); the
+`AgentWorkflow` engine is not implemented; there is no managed backup/restore
+or PKI/rotation tooling; and the supported Kubernetes claim remains N-2
+(1.33–1.35; 1.36/1.37 validated, not claimed).
+
+---
 
 # weftplane (umbrella) — v1.2.5
 
