@@ -13,45 +13,45 @@ dependencies:
   - name: weftplane-core
     alias: core
     repository: oci://ghcr.io/weftplane
-    version: 1.0.10
+    version: 1.0.11
     condition: core.enabled
   - name: weftplane-gate
     alias: gate
     repository: oci://ghcr.io/weftplane
-    version: 1.0.7
+    version: 1.0.8
     condition: gate.enabled
   - name: weftplane-gateway
     alias: gateway
     repository: oci://ghcr.io/weftplane
-    version: 1.0.2
+    version: 1.0.3
     condition: gateway.enabled
   - name: weftplane-lens
     alias: lens
     repository: oci://ghcr.io/weftplane
-    version: 1.0.2
+    version: 1.0.3
     condition: lens.enabled
   - name: weftplane-registry
     alias: registry
     repository: oci://ghcr.io/weftplane
-    version: 1.0.3
+    version: 1.0.4
     condition: registry.enabled
   - name: weftplane-console
     alias: console
     repository: oci://ghcr.io/weftplane
-    version: 1.0.9
+    version: 1.0.10
     condition: console.enabled
   - name: weftplane-fleet
     alias: fleet
     repository: oci://ghcr.io/weftplane
-    version: 1.0.5
+    version: 1.0.6
     condition: fleet.enabled
   - name: weftplane-operator
     alias: operator
     repository: oci://ghcr.io/weftplane
-    version: 1.0.5
+    version: 1.0.6
     condition: operator.enabled
   - name: weftplane-studio
     alias: studio
     repository: oci://ghcr.io/weftplane
-    version: 1.0.3
+    version: 1.0.4
     condition: studio.enabled
